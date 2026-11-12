@@ -18,7 +18,7 @@ table, marked "no", and the next step builds on the last one that did.
 | # | change | why I expected it to help | config | fold 0 | fold 1 | fold 2 | fold 3 | out-of-fold | kept? |
 |---|---|---|---|---|---|---|---|---|---|
 | 0 | the reference, your own run (about 0.194) | | `configs/reference.yaml` | | | | | | yes |
-| 1 | | | | | | | | | |
+| 1 | stem kernel 7 → 8 | a larger first filter sees more of the page at once with stride 4, so it can pick up wider blur and shadow patterns | `configs/reference_changed.yaml` | 0.1788 | 0.1895 | 0.2333 | 0.1881 | 0.2009 | no |
 | 2 | | | | | | | | | |
 | 3 | | | | | | | | | |
 | 4 | | | | | | | | | |
