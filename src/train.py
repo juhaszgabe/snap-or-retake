@@ -129,9 +129,12 @@ def main() -> None:
         model.in_std.fill_(std)
     model.to(dev)
 
-    # --- 5. Optimiser and schedule. AdamW with decoupled weight decay; the
-    # scheduler is stepped after every batch, so `total` counts batches.
-    opt = torch.optim.AdamW(param_groups(model, t["weight_decay"]), lr=t["lr"])
+    # --- 5. Optimiser and schedule. AdamW with decoupled weight decay; every
+    # parameter group carries its own learning rate (the head at lr, a
+    # pretrained backbone at lr * backbone_lr; 1.0 when the config has none).
+    # The scheduler is stepped after every batch, so `total` counts batches.
+    groups = param_groups(model, t["weight_decay"], t["lr"], t.get("backbone_lr", 1.0))
+    opt = torch.optim.AdamW(groups, lr=t["lr"])
     total = t["epochs"] * len(train_dl)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, total, t["warmup"]))
 
