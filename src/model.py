@@ -10,7 +10,11 @@ from pathlib import Path
 
 import torch
 import torch.nn as nn
+from torchvision import models
 
+# lab 6: the statistics the ImageNet networks were trained with, per RGB channel
+IMAGENET_MEAN = (0.485, 0.456, 0.406)
+IMAGENET_STD = (0.229, 0.224, 0.225)
 
 def conv_block(c_in: int, c_out: int, stride: int = 1, kernel: int = 3) -> nn.Sequential:
     """Convolution, BatchNorm, ReLU. No bias in the convolution: the norm would subtract it again."""
@@ -63,15 +67,68 @@ class SmallCNN(nn.Module):
         f = torch.cat([f.mean((2, 3)), f.amax((2, 3))], dim=1)
         return self.head(self.drop(f)).squeeze(1)
 
+def split_backbone(arch: str, pretrained: bool) -> tuple[nn.Module, nn.Module, int]:
+    """A torchvision ImageNet network cut in two: the trunk, the last stage, and that stage's width."""
+    net = getattr(models, arch)(weights="DEFAULT" if pretrained else None)   # None: random weights
+    if arch.startswith("resnet"):
+        trunk = nn.Sequential(net.conv1, net.bn1, net.relu, net.maxpool,   # the input block: stride 4
+                              net.layer1, net.layer2, net.layer3)
+        # net.fc reads exactly what layer4 puts out: 512 for resnet18/34, 2048 for resnet50+
+        return trunk, net.layer4, net.fc.in_features
+    raise ValueError(f"unknown backbone {arch!r}")
 
-def build_model(cfg: dict, prior: float = 0.5) -> SmallCNN:
+
+class PretrainedCNN(nn.Module):
+    """An ImageNet network with its classifier replaced by lab 4's head: one logit."""
+
+    def __init__(self, arch: str = "resnet18", pretrained: bool = True, freeze: str = "none",
+                 dropout: float = 0.0, prior: float = 0.5):
+        super().__init__()
+        self.trunk, self.tail, width = split_backbone(arch, pretrained)
+        self.drop = nn.Dropout(dropout)
+        self.head = nn.Linear(2 * width, 1)                   # [mean | max] of `width` channels in, 1 out
+        # buffers, not parameters: saved in the checkpoint and moved by .to(device), never trained
+        self.register_buffer("rgb_mean", torch.tensor(IMAGENET_MEAN).view(1, 3, 1, 1))
+        self.register_buffer("rgb_std", torch.tensor(IMAGENET_STD).view(1, 3, 1, 1))
+
+        # the head starts as SmallCNN's does: the untrained network predicts the training mean
+        p = min(max(float(prior), 1e-3), 1 - 1e-3)
+        nn.init.normal_(self.head.weight, std=1e-3)
+        nn.init.constant_(self.head.bias, math.log(p / (1 - p)))
+        # TASK 2a: the parts that do not learn
+        self.frozen = {"none": [], "trunk": [self.trunk],
+                       "backbone": [self.trunk, self.tail]}[freeze]
+        for part in self.frozen:
+            part.requires_grad_(False)                                                         # TODO 8: no gradient for this part
+
+    def train(self, mode: bool = True) -> "PretrainedCNN":
+        super().train(mode)
+        for part in self.frozen:          # frozen BatchNorm keeps ImageNet's statistics
+            part.eval()
+        return self
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # x: (N, 1, H, W) grey photographs in [0, 1], as Photos returns them
+        x = x.expand(-1, 3, -1, -1)                           # grey -> R = G = B, a view with no copy
+        x = (x - self.rgb_mean) / self.rgb_std                # standardised like ImageNet
+        f = self.tail(self.trunk(x))
+        f = torch.cat([f.mean((2, 3)), f.amax((2, 3))], dim=1)   # (N, 2 * width)
+        return self.head(self.drop(f)).squeeze(1)
+
+def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Module:
+    """The network the config names. `pretrained=False` only skips the ImageNet download
+    (load_checkpoint overwrites every weight anyway)."""
     m = cfg["model"]
-    return SmallCNN(m["widths"], m["stem_stride"], m["stem_kernel"], m["dropout"], prior)
+    name = m.get("name", "smallcnn")
+    if name == "smallcnn":
+        return SmallCNN(m["widths"], m["stem_stride"], m["stem_kernel"], m["dropout"], prior)
+    return PretrainedCNN(name, pretrained=pretrained and m.get("pretrained", True),
+                         freeze=m.get("freeze", "none"), dropout=m.get("dropout", 0.0), prior=prior)
 
 
 def load_checkpoint(path: str | Path) -> tuple[nn.Module, dict]:
     ck = torch.load(path, map_location="cpu", weights_only=False)
     cfg = ck["config"]
-    model = build_model(cfg)
+    model = build_model(cfg, pretrained=False)
     model.load_state_dict(ck["state_dict"])
     return model, cfg
