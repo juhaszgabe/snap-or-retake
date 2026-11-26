@@ -19,7 +19,7 @@ table, marked "no", and the next step builds on the last one that did.
 |---|---|---|---|---|---|---|---|---|---|
 | 0 | the reference, your own run (about 0.194) | | `configs/reference.yaml` | | | | | | yes |
 | 1 | stem kernel 7 → 8 | a larger first filter sees more of the page at once with stride 4, so it can pick up wider blur and shadow patterns | `configs/reference_changed.yaml` | 0.1788 | 0.1895 | 0.2333 | 0.1881 | 0.2009 | no |
-| 2 | | | | | | | | | |
+| 2 | on step 0: SmallCNN → ImageNet ResNet-18 (`PretrainedCNN`, all layers train), with what the switch needs: 768 → 512 px, lr 2e-3 → 3e-4, weight decay 0.05 → 0.01 | 1841 photographs are few for learning filters from scratch; ResNet-18's ImageNet filters already respond to edges and fine texture, which is what blur shows up in. The lower learning rate keeps fine-tuning from wiping out those weights, and 512 px keeps an 11 M-weight network affordable | `configs/resnet18.yaml`, run on Kaggle's T4 with `amp: false`, `num_workers: 2` | 0.1371 | 0.1236 | 0.1648 | 0.1387 | 0.1440 | yes |
 | 3 | | | | | | | | | |
 | 4 | | | | | | | | | |
 
