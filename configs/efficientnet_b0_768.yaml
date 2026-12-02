@@ -1,0 +1,35 @@
+# Lab 6, E3: configs/resnet18_768.yaml with torchvision's EfficientNet-B0 as the backbone (21 MB of weights).
+# python -m src.train --fold 0 --config configs/efficientnet_b0_768.yaml --out models/efficientnet_b0_768
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # lab 6: 512 px (the reference: 768)
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: efficientnet_b0          # smallcnn | resnet18 | resnet34 | resnet50 | efficientnet_b0 | convnext_tiny
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the stride-32 stages and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  micro_batches: 1               # the batch goes through the network in this many pieces: the same step in less memory (2 on Kaggle's T4)
+  lr: 1.0e-3                     # the head's learning rate (resnet18 and convnext_tiny: 3.0e-4)
+  backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
+  weight_decay: 0.01             # the reference: 0.05
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
+  amp: true                      # bfloat16 on a GPU that supports it; false on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off

@@ -75,6 +75,11 @@ def split_backbone(arch: str, pretrained: bool) -> tuple[nn.Module, nn.Module, i
                               net.layer1, net.layer2, net.layer3)
         # net.fc reads exactly what layer4 puts out: 512 for resnet18/34, 2048 for resnet50+
         return trunk, net.layer4, net.fc.in_features
+    if arch.startswith(("efficientnet", "convnext")):
+        # `features` is a list of stages; from index 6 on they run at stride 32, as layer4 does.
+        # The classifier's last Linear reads what the tail puts out: 1280 for efficientnet_b0,
+        # 768 for convnext_tiny. ConvNeXt's LayerNorm before that Linear is left out with it.
+        return net.features[:6], net.features[6:], net.classifier[-1].in_features
     raise ValueError(f"unknown backbone {arch!r}")
 
 

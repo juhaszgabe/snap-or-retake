@@ -138,27 +138,36 @@ def main() -> None:
     total = t["epochs"] * len(train_dl)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, total, t["warmup"]))
 
+    # micro_batches > 1 sends every batch through the network in that many
+    # pieces and adds up their gradients before the one optimiser step: the
+    # same step in less GPU memory. Each piece's loss is weighted by its share
+    # of the batch, so the sum is the batch's mean loss and its gradient.
+    # Only BatchNorm sees the difference (its statistics come from each piece).
+    parts = t.get("micro_batches", 1)
     log = []
     for epoch in range(1, t["epochs"] + 1):
         model.train()                               # BatchNorm uses batch statistics
         start, losses = time.time(), []
         for x, y in train_dl:
             x, y = x.to(dev, non_blocking=True), y.to(dev, non_blocking=True)
-            # The forward pass in bfloat16 where the GPU supports it (faster,
-            # half the memory); the loss in full precision.
-            with autocast(dev, t["amp"]):
-                logit = model(x)
-            # MSE on the sigmoid of the logit (src/loss.py): the prediction
-            # stays in [0, 1] like the label, the loss is the square of the metric.
-            loss = loss_fn(logit, y)
             opt.zero_grad(set_to_none=True)
-            loss.backward()
+            loss = 0.0
+            for xs, ys in zip(x.chunk(parts), y.chunk(parts), strict=True):
+                # The forward pass in bfloat16 where the GPU supports it (faster,
+                # half the memory); the loss in full precision.
+                with autocast(dev, t["amp"]):
+                    logit = model(xs)
+                # MSE on the sigmoid of the logit (src/loss.py): the prediction
+                # stays in [0, 1] like the label, the loss is the square of the metric.
+                part = loss_fn(logit, ys) * (len(xs) / len(x))
+                part.backward()
+                loss += part.item()
             # Clipping the gradient norm at 1 stops a single bad batch from
             # making a huge step; in a normal step it does nothing.
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             sched.step()
-            losses.append(loss.item())
+            losses.append(loss)
         # train_rmse is measured on augmented photographs while the weights were
         # still changing, so it is only a rough guide; val_rmse (fold runs) is
         # computed after the epoch on every photograph of the held-out fold.
