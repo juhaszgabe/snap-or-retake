@@ -41,8 +41,8 @@ from torch.utils.data import DataLoader
 
 from src import tracking
 from src.config import autocast, device, load_config, seed_everything
-from src.data import TARGET, Photos, assign_folds, cache_path, train_table, worker_init
-from src.evaluate import predict, rmse
+from src.data import TARGET, Photos, assign_folds, cache_path, size_tag, train_table, worker_init
+from src.evaluate import predict, rmse, tta_of
 from src.loss import loss_fn
 from src.model import build_model
 from src.optim import lr_at, param_groups
@@ -77,7 +77,7 @@ def main() -> None:
     d, t = cfg["data"], cfg["train"]
     # The run's name ends up in every file it writes; keep it unique if you
     # change something that is not in it (or pass another --out).
-    name = f"{cfg['model'].get('name', 'smallcnn')}_{d['image_size']}_fold{a.fold}_seed{cfg['seed']}"
+    name = f"{cfg['model'].get('name', 'smallcnn')}_{size_tag(d['image_size'])}_fold{a.fold}_seed{cfg['seed']}"
     # Weights & Biases, before the seed is set: whatever the logging does, it
     # cannot change a random number the training draws. The --out folder is
     # the group, so the four fold runs of one experiment sit together.
@@ -99,7 +99,8 @@ def main() -> None:
     print(f"{name}: {len(tr)} training photographs, {len(va)} validation")
 
     # --- 3. Data loaders. They read the 1024 px copies written by prepare.py
-    # (run it first) and letterbox them to image_size grey squares. Only the
+    # (run it first) and letterbox them to image_size (a grey square, or a
+    # [height, width] rectangle with landscape photographs turned). Only the
     # training loader augments and shuffles; it also drops the last, smaller
     # batch, so that every step's gradient is averaged over the same number of
     # photographs. The generator seeds the shuffling, worker_init the
@@ -174,7 +175,7 @@ def main() -> None:
         row = {"epoch": epoch, "train_rmse": math.sqrt(np.mean(losses)),
                "seconds": round(time.time() - start)}
         if val_dl is not None:
-            row["val_rmse"] = rmse(va[TARGET], predict(model, val_dl, t["amp"]))
+            row["val_rmse"] = rmse(va[TARGET], predict(model, val_dl, t["amp"], tta_of(cfg)))
         log.append(row)
         tracking.log({**row, "lr": sched.get_last_lr()[0]})
         print("  " + "  ".join(f"{k} {v:.4f}" if isinstance(v, float) else f"{k} {v}"
@@ -195,7 +196,7 @@ def main() -> None:
         # One row per validation photograph: label, prediction and the columns
         # you need for error analysis. Pool the four folds' files for the
         # out-of-fold RMSE in EXPERIMENTS.md.
-        p = predict(model, val_dl, t["amp"])
+        p = predict(model, val_dl, t["amp"], tta_of(cfg))
         res = va[["image_id", TARGET, "eval_ok", "family"]].assign(pred=p)
         res.to_csv(out / f"{name}_val.csv", index=False)
         # The reported score leaves out the 47 photographs with eval_ok = 0,

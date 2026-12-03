@@ -1,0 +1,40 @@
+# Step 5: the step-4 checkpoints (configs/convnext_tiny_768.yaml) predicted with flip test-time
+# augmentation. No training: everything but the predict: section is the same as that config.
+#   python scripts/rescore.py models/convnext_tiny_768 --config configs/convnext_tiny_768_tta.yaml --out models/convnext_tiny_768_tta
+#   python -m src.predict models/convnext_tiny_768/*_fold?_*.pt --tta --out submissions/convnext_tiny_768_tta.csv
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # lab 6: 512 px (the reference: 768)
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: convnext_tiny            # smallcnn | resnet18 | resnet34 | resnet50 | efficientnet_b0 | convnext_tiny
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the stride-32 stages and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  micro_batches: 1               # the batch goes through the network in this many pieces: the same step in less memory (2 on Kaggle's T4)
+  lr: 3.0e-4                     # the head's learning rate (efficientnet_b0: 1.0e-3)
+  backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
+  weight_decay: 0.01             # the reference: 0.05
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
+  amp: true                      # bfloat16 on a GPU that supports it; false on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
+
+predict:
+  tta: true                      # flip TTA: each photograph is also predicted mirrored, and the two are averaged

@@ -1,0 +1,39 @@
+# Step 6: step 5 (configs/convnext_tiny_768_tta.yaml) on a 1024 x 768 portrait canvas instead of a
+# 768 px square. Landscape photographs are turned a quarter turn, so every page fills the canvas.
+#   python -m src.train --fold 0 --config configs/convnext_tiny_1024x768.yaml --out models/convnext_tiny_1024x768
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: [1024, 768]        # height, width: the whole 4:3 page at 1024 px, nothing wasted on grey bands (step 4: 768)
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: convnext_tiny            # smallcnn | resnet18 | resnet34 | resnet50 | efficientnet_b0 | convnext_tiny
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the stride-32 stages and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  micro_batches: 1               # the batch goes through the network in this many pieces: the same step in less memory (2 on Kaggle's T4)
+  lr: 3.0e-4                     # the head's learning rate (efficientnet_b0: 1.0e-3)
+  backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
+  weight_decay: 0.01             # the reference: 0.05
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
+  amp: true                      # bfloat16 on a GPU that supports it; false on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
+
+predict:
+  tta: true                      # flip TTA, as in step 5: validation and test predictions average the photograph and its mirror image

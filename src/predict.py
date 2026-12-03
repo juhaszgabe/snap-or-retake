@@ -2,8 +2,11 @@
 
     python -m src.predict models/reference/smallcnn_768_foldall_seed42.pt
     python -m src.predict a.pt b.pt c.pt --out submissions/ensemble.csv
+    python -m src.predict a.pt --tta      # flip TTA for a checkpoint whose config does not ask for it
 
-With several checkpoints the predictions are averaged. Every photograph is
+With several checkpoints the predictions are averaged. Flip test-time
+augmentation is used when the checkpoint's config says `predict: tta: true`,
+or for every checkpoint with --tta. Every photograph is
 predicted on its own; nothing about one test image influences another (rule
 "one image in, one prediction out").
 """
@@ -16,7 +19,7 @@ import numpy as np
 from torch.utils.data import DataLoader
 
 from src.data import TARGET, Photos, cache_path, test_table
-from src.evaluate import predict
+from src.evaluate import predict, tta_of
 from src.model import load_checkpoint
 
 
@@ -26,6 +29,7 @@ def main() -> None:
     ap.add_argument("--out", default="submissions/reference.csv")
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--tta", action="store_true", help="flip TTA even if a checkpoint's config does not ask for it")
     a = ap.parse_args()
 
     preds, sub = [], None
@@ -39,8 +43,10 @@ def main() -> None:
                              f"run python -m src.prepare first")
         dl = DataLoader(Photos(paths, size=cfg["data"]["image_size"]),
                         batch_size=a.batch_size, num_workers=a.workers)
-        preds.append(predict(model, dl, cfg["train"]["amp"]))
-        print(f"{ck}: mean {preds[-1].mean():.4f}, sd {preds[-1].std():.4f}")
+        tta = a.tta or tta_of(cfg)
+        preds.append(predict(model, dl, cfg["train"]["amp"], tta))
+        print(f"{ck}: mean {preds[-1].mean():.4f}, sd {preds[-1].std():.4f}"
+              f"{', flip TTA' if tta else ''}")
 
     sub[TARGET] = np.clip(np.mean(preds, axis=0), 0, 1).round(5)
     out = Path(a.out)

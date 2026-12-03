@@ -34,7 +34,7 @@ import numpy as np
 import torch
 
 from src.config import autocast, device, load_config, seed_everything
-from src.data import TARGET, Photos, cache_path, train_table
+from src.data import TARGET, Photos, cache_path, size_tag, train_table
 from src.loss import loss_fn, to_prediction
 from src.model import build_model
 
@@ -90,7 +90,7 @@ def main() -> None:
     seed_everything(cfg["seed"])
     x, y, prior = one_batch(cfg, a.n)
     x, y = x.to(dev), y.to(dev)
-    print(f"{a.n} photographs at {cfg['data']['image_size']} px, on {dev.type}")
+    print(f"{a.n} photographs at {size_tag(cfg['data']['image_size'])} px, on {dev.type}")
     failed = []
 
     def report(ok: bool, check: str, detail: str) -> None:

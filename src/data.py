@@ -62,28 +62,55 @@ def resize_photo(src: Path, dst: Path, size: int) -> None:
     im.save(dst, quality=95)
 
 
-def letterbox(path: Path, size: int) -> np.ndarray:
-    """The photograph as grey uint8 (size, size): long side scaled to `size`, centred on mid-grey.
+def canvas(size) -> tuple[int, int]:
+    """The config's image_size as (height, width): one number is a square, [height, width] a rectangle."""
+    if isinstance(size, (list, tuple)):
+        h, w = size
+        return int(h), int(w)
+    return int(size), int(size)
+
+
+def size_tag(size) -> str:
+    """image_size as it appears in run and file names: 768 for a square, 1024x768 for [1024, 768]."""
+    h, w = canvas(size)
+    return str(h) if h == w else f"{h}x{w}"
+
+
+def letterbox(path: Path, size) -> np.ndarray:
+    """The photograph as grey uint8 (height, width), as large as fits, centred on mid-grey.
+
+    `size` is the config's image_size: one number for a square, [height, width]
+    for a rectangle. On a portrait rectangle such as [1024, 768] a landscape
+    photograph is first turned a quarter turn clockwise (and a portrait one on
+    a landscape rectangle), so that the page fills the canvas instead of a
+    strip of it: the landscape photographs are portrait pages held sideways.
+    On a square nothing is turned, and the result is the same as before.
 
     Area averaging when shrinking, so that fine blur survives the resize as
     well as it can; that blur is what the label is mostly about. Grey, as in
     labs 3 and 4: the cache keeps the colour for whoever needs it.
     """
     im = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    H, W = canvas(size)
     h, w = im.shape
-    s = size / max(h, w)
+    if (H > W and w > h) or (W > H and h > w):
+        im = cv2.rotate(im, cv2.ROTATE_90_CLOCKWISE)
+        h, w = im.shape
+    s = min(H / h, W / w)
     if s != 1.0:
         im = cv2.resize(im, (round(w * s), round(h * s)),
                         interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
         h, w = im.shape
-    out = np.full((size, size), GREY, np.uint8)
-    top, left = (size - h) // 2, (size - w) // 2
+    out = np.full((H, W), GREY, np.uint8)
+    top, left = (H - h) // 2, (W - w) // 2
     out[top:top + h, left:left + w] = im
     return out
 
 
 class Photos(Dataset):
-    """Photographs from the resize cache, letterboxed, as float tensors (1, size, size) in [0, 1].
+    """Photographs from the resize cache, letterboxed, as float tensors (1, height, width) in [0, 1].
+
+    `size` is the config's image_size: one number (a square) or [height, width].
 
     With `augment`, each photograph is mirrored left-right with probability
     1/2 and shifted by up to `max_shift` px (lab 4's "safe" augmentation).
@@ -91,11 +118,11 @@ class Photos(Dataset):
     so changing them would make a training example with the wrong label.
     """
 
-    def __init__(self, paths, targets=None, size: int = 768, augment: bool = False,
+    def __init__(self, paths, targets=None, size=768, augment: bool = False,
                  max_shift: int = 16):
         self.paths = list(paths)
         self.targets = None if targets is None else np.asarray(targets, np.float32)
-        self.size, self.augment, self.max_shift = size, augment, max_shift
+        self.size, self.augment, self.max_shift = canvas(size), augment, max_shift
 
     def __len__(self) -> int:
         return len(self.paths)
@@ -109,7 +136,7 @@ class Photos(Dataset):
             if s:
                 pad = np.pad(x, s, constant_values=GREY)
                 dy, dx = np.random.randint(0, 2 * s + 1, size=2)
-                x = pad[dy:dy + self.size, dx:dx + self.size]
+                x = pad[dy:dy + self.size[0], dx:dx + self.size[1]]
         x = torch.from_numpy(np.ascontiguousarray(x)[None]).float().div_(255)
         y = torch.tensor(self.targets[i]) if self.targets is not None else torch.tensor(float("nan"))
         return x, y
