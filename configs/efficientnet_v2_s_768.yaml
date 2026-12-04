@@ -1,0 +1,41 @@
+# Ensemble candidate: step 5's setup (768 px, flip TTA) with EfficientNet-V2-S, a network of another
+# family (MBConv blocks and BatchNorm instead of ConvNeXt's 7 x 7 blocks and LayerNorm, 20 M weights),
+# chosen because its mistakes should differ most from the ConvNeXt models'.
+#   python -m src.train --fold 0 --config configs/efficientnet_v2_s_768.yaml --out models/efficientnet_v2_s_768
+#   bash /content/run_folds.sh efficientnet_v2_s_768        (Colab: the 4 folds, OOF and a submission)
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # as in step 5
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: efficientnet_v2_s        # torchvision's ImageNet EfficientNet-V2-S; features[:6] run at stride <= 16, features[6:] at 32
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the stride-32 stages and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  micro_batches: 2               # ~2.2 GB of activations per photograph in fp32: two pieces of 8 fit an L4 (BatchNorm then sees 8 photographs at a time)
+  lr: 1.0e-3                     # as configs/efficientnet_b0_768.yaml: BatchNorm networks take a higher rate than ConvNeXt's 3e-4
+  backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
+  weight_decay: 0.01             # as in step 4
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
+  amp: true                      # bfloat16 on a GPU that supports it; false on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
+
+predict:
+  tta: true                      # flip TTA, as in step 5

@@ -1,0 +1,41 @@
+# Step 8 candidate: step 5 (configs/convnext_tiny_768_tta.yaml) with ConvNeXt-small, a deeper network of
+# the same family (stage 3 has 27 blocks instead of 9; 50 M weights instead of 28 M), and flip TTA.
+# It joins the step-7 ensemble: scripts/ensemble_val.py with this folder as the third.
+#   bash /content/run_folds.sh convnext_small_768           (Colab: the 4 folds, OOF and a submission)
+#   python -m src.train --fold 0 --config configs/convnext_small_768.yaml --out models/convnext_small_768
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # step 6's 1024 x 768 did worse, also on the most degraded pages
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: convnext_small           # torchvision's ImageNet ConvNeXt-small (stochastic depth 0.4, torchvision's default)
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the stride-32 stages and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  micro_batches: 2               # ~2.2 GB of activations per photograph in fp32, 1.6 x ConvNeXt-tiny: two pieces of 8 fit an L4; exact for ConvNeXt (no BatchNorm)
+  lr: 3.0e-4                     # as for ConvNeXt-tiny
+  backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
+  weight_decay: 0.01             # as in step 4
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
+  amp: true                      # bfloat16 on a GPU that supports it; false on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
+
+predict:
+  tta: true                      # flip TTA, as in step 5
