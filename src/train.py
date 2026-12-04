@@ -107,7 +107,7 @@ def main() -> None:
     # augmentation in each worker process.
     def loader(rows, augment):
         ds = Photos([cache_path(cfg, "train", i) for i in rows["image_id"]], rows[TARGET],
-                    size=d["image_size"], augment=augment, max_shift=t["max_shift"])
+                    size=d["image_size"], augment=augment, max_shift=t["max_shift"], aug=t.get("aug"))
         g = torch.Generator().manual_seed(cfg["seed"])
         return DataLoader(ds, batch_size=t["batch_size"], shuffle=augment, drop_last=augment,
                           num_workers=t["num_workers"], pin_memory=True, generator=g,
