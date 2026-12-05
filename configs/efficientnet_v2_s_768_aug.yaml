@@ -1,0 +1,53 @@
+# M3: a fourth model for step 13's ensemble: EfficientNet-V2-S (configs/efficientnet_v2_s_768.yaml: MBConv
+# blocks and BatchNorm instead of ConvNeXt's 7 x 7 blocks and LayerNorm, 20 M weights) at 768 px with
+# step 8's photometric augmentation and flip TTA. Another family of network makes other mistakes, and
+# averaging those cancels more of each one's error than a fourth ConvNeXt would. The augmentation helped
+# the degraded pages in both ConvNeXt models (labels <= 0.4: 0.1831 -> 0.1740 for the 768 px model).
+# Watch fold 0's line: above 0.135 means the learning rate is off (then try 5e-4).
+#   bash /content/run_folds.sh efficientnet_v2_s_768_aug
+#   python scripts/ensemble_val.py models/convnext_tiny_768_aug models/convnext_tiny_1024x768_aug models/convnext_small_768 models/efficientnet_v2_s_768_aug --out models/ensemble_m3
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # as in step 5
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: efficientnet_v2_s        # torchvision's ImageNet EfficientNet-V2-S; features[:6] run at stride <= 16, features[6:] at 32
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the stride-32 stages and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  micro_batches: 2               # ~2.2 GB of activations per photograph in fp32: two pieces of 8 fit an L4 (BatchNorm then sees 8 photographs at a time)
+  lr: 1.0e-3                     # as configs/efficientnet_b0_768.yaml: BatchNorm networks take a higher rate than ConvNeXt's 3e-4
+  backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
+  weight_decay: 0.01             # as in step 4
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # mirror and shift, as before
+  aug:                           # the change of this config, as in step 8: global, gentle, never blur or noise (src/data.py, jitter)
+    gamma: [0.8, 1.6]            # pixel values to a power from this range: mostly darker mid-tones, as on the test set
+    contrast: [0.9, 1.5]         # the spread around the page's mean times a factor from this range: mostly more contrast
+    light: 0.35                  # a brightness ramp across the page, up to +-35 % at its edges: a lamp or a window on one side
+    # with these, the training photographs' pixel sd, light sd, 5th percentile and mean match the test
+    # photographs' at the median and the 90th percentile (train 40 / 35 / 60 / 151, test 53 / 46 / 41 / 141,
+    # augmented train 50 / 44 / 38 / 140); a gentler setting (gamma 0.75-1.35, contrast 0.8-1.25, light 0.2) barely moved them
+    p: 0.8                       # each of the three is applied with this probability
+    scale: null                  # off; [0.85, 1.0] would shrink the page by up to 15 % (another distance from the page)
+  amp: true                      # bfloat16 on a GPU that supports it; false on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
+
+predict:
+  tta: true                      # flip TTA, as in step 5
