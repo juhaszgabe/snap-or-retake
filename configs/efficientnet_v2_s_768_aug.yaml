@@ -3,7 +3,7 @@
 # step 8's photometric augmentation and flip TTA. Another family of network makes other mistakes, and
 # averaging those cancels more of each one's error than a fourth ConvNeXt would. The augmentation helped
 # the degraded pages in both ConvNeXt models (labels <= 0.4: 0.1831 -> 0.1740 for the 768 px model).
-# Watch fold 0's line: above 0.135 means the learning rate is off (then try 5e-4).
+# lr 5e-4, not the 1e-3 of configs/efficientnet_v2_s_768.yaml (see the lr line). Watch fold 0: above 0.135, stop.
 #   bash /content/run_folds.sh efficientnet_v2_s_768_aug
 #   python scripts/ensemble_val.py models/convnext_tiny_768_aug models/convnext_tiny_1024x768_aug models/convnext_small_768 models/efficientnet_v2_s_768_aug --out models/ensemble_m3
 
@@ -29,7 +29,7 @@ train:
   epochs: 12
   batch_size: 16
   micro_batches: 2               # ~2.2 GB of activations per photograph in fp32: two pieces of 8 fit an L4 (BatchNorm then sees 8 photographs at a time)
-  lr: 1.0e-3                     # as configs/efficientnet_b0_768.yaml: BatchNorm networks take a higher rate than ConvNeXt's 3e-4
+  lr: 5.0e-4                     # the sanity check's one-batch overfit rose at 1e-3 (0.030 -> 0.077) and fell to 0.0001 at 5e-4 and 3e-4: the higher of the two
   backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
   weight_decay: 0.01             # as in step 4
   warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
