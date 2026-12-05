@@ -1,6 +1,7 @@
-# Step 8 candidate: step 5 (configs/convnext_tiny_768_tta.yaml) with ConvNeXt-small, a deeper network of
-# the same family (stage 3 has 27 blocks instead of 9; 50 M weights instead of 28 M), and flip TTA.
-# It joins the step-7 ensemble: scripts/ensemble_val.py with this folder as the third.
+# Ensemble candidate: step 8's 768 px model (configs/convnext_tiny_768_aug.yaml) with ConvNeXt-small, a
+# deeper network of the same family (stage 3 has 27 blocks instead of 9; 50 M weights instead of 28 M),
+# with the same photometric augmentation and flip TTA. It joins the step-8 ensemble as a third model:
+#   python scripts/ensemble_val.py models/convnext_tiny_768_aug models/convnext_tiny_1024x768 models/convnext_small_768 --out models/ensemble_3
 #   bash /content/run_folds.sh convnext_small_768           (Colab: the 4 folds, OOF and a submission)
 #   python -m src.train --fold 0 --config configs/convnext_small_768.yaml --out models/convnext_small_768
 
@@ -30,7 +31,13 @@ train:
   backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
   weight_decay: 0.01             # as in step 4
   warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
-  max_shift: 16                  # augmentation: mirror and shift only, never blur or brightness
+  max_shift: 16                  # mirror and shift, as before
+  aug:                           # step 8's photometric augmentation, unchanged (src/data.py, jitter)
+    gamma: [0.8, 1.6]            # pixel values to a power from this range: mostly darker mid-tones, as on the test set
+    contrast: [0.9, 1.5]         # the spread around the page's mean times a factor from this range: mostly more contrast
+    light: 0.35                  # a brightness ramp across the page, up to +-35 % at its edges
+    p: 0.8                       # each of the three is applied with this probability
+    scale: null                  # off
   amp: true                      # bfloat16 on a GPU that supports it; false on Kaggle's T4
   num_workers: 4
 
