@@ -32,14 +32,14 @@ table, marked "no", and the next step builds on the last one that did.
 | 12 | on step 9: the ensemble's 768 px model retrained with an exponential moving average of its weights (`train.ema: 0.995`, about the last 2 epochs; the average is validated and saved); MSE as in step 9. That model alone: folds 0.1239 / 0.1135 / 0.1225 / 0.1070, out-of-fold 0.1165 (step 8's: 0.1160) | step 8's per-epoch validation jumps in the middle of training and fold 2 still falls at the end, so the last weights depend on where the last batches left them; an average of the last steps is steadier | `configs/convnext_tiny_768_aug_ema.yaml` + `configs/convnext_tiny_1024x768.yaml` + `configs/convnext_small_768.yaml` | 0.1178 | 0.1137 | 0.1207 | 0.1072 | 0.1147 | no |
 | 13 | on step 9: the ensemble's 1024 × 768 model retrained with step 8's photometric augmentation (the same gamma, contrast and light ramp, applied to the page before it is placed on the canvas); the other two models unchanged, equal weights and flip TTA as in step 9 | the 1024 × 768 model was the weakest (0.1244 alone) and the only one trained without the augmentation, which took the 768 px model from 0.1188 to 0.1160 and the ensemble from 0.1177 to 0.1154; the test photographs are darker, with more contrast and more uneven light | `configs/convnext_tiny_768_aug.yaml` + `configs/convnext_tiny_1024x768_aug.yaml` + `configs/convnext_small_768.yaml` | 0.1217 | 0.1119 | 0.1189 | 0.1034 | 0.1136 | yes |
 
-**Selected submission:** step 9, `submissions/ens3_all.csv`, public RMSE 0.12534,
+**Selected submission:** step 13, `submissions/ens3_m1_all.csv`, public RMSE 0.12670,
 checkpoint `<link>` (three files; sizes and SHA-256 in each folder's `SHA256SUMS.txt`).
-Step 9's three configs, each retrained on all 1841 photographs with the same 12
+Step 13's three configs, each retrained on all 1841 photographs with the same 12
 epochs (`python -m src.train --fold all --config <config>`), averaged with equal
 weights and flip TTA. The all-data models have no fold of their own: the fold
 runs of the same configs validate them, as the README describes.
 
-    python -m src.predict models/convnext_tiny_768_aug/*_foldall_*.pt models/convnext_tiny_1024x768/*_foldall_*.pt models/convnext_small_768/*_foldall_*.pt --tta --out submissions/ens3_all.csv
+    python -m src.predict models/convnext_tiny_768_aug/*_foldall_*.pt models/convnext_tiny_1024x768_aug/*_foldall_*.pt models/convnext_small_768/*_foldall_*.pt --tta --out submissions/ens3_m1_all.csv
 
 **Uploads** (public RMSE; for the record, not for choosing between steps):
 
@@ -50,3 +50,4 @@ runs of the same configs validate them, as the README describes.
 | `ens_all2.csv` | step 7, its 2 configs trained on all photographs | 0.12763 |
 | `ens2_aug.csv` | step 8, its 2 configs trained on all photographs | 0.12789 |
 | `ens3_all.csv` | step 9, its 3 configs trained on all photographs | 0.12534 |
+| `ens3_m1_all.csv` | step 13, its 3 configs trained on all photographs | 0.12670 |
