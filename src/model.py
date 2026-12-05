@@ -67,9 +67,18 @@ class SmallCNN(nn.Module):
         f = torch.cat([f.mean((2, 3)), f.amax((2, 3))], dim=1)
         return self.head(self.drop(f)).squeeze(1)
 
-def split_backbone(arch: str, pretrained: bool) -> tuple[nn.Module, nn.Module, int]:
-    """A torchvision ImageNet network cut in two: the trunk, the last stage, and that stage's width."""
-    net = getattr(models, arch)(weights="DEFAULT" if pretrained else None)   # None: random weights
+def split_backbone(arch: str, pretrained: bool, drop_path: float | None = None) -> tuple[nn.Module, nn.Module, int]:
+    """A torchvision ImageNet network cut in two: the trunk, the last stage, and that stage's width.
+
+    `drop_path` sets the network's stochastic depth (the probability, growing
+    towards the last block, that a residual block is skipped during training);
+    None keeps torchvision's default (ConvNeXt-tiny 0.1, -small 0.4,
+    EfficientNet 0.2). ResNets have none.
+    """
+    extra = {} if drop_path is None else {"stochastic_depth_prob": float(drop_path)}
+    if extra and arch.startswith("resnet"):
+        raise ValueError("drop_path: torchvision's ResNets have no stochastic depth")
+    net = getattr(models, arch)(weights="DEFAULT" if pretrained else None, **extra)   # None: random weights
     if arch.startswith("resnet"):
         trunk = nn.Sequential(net.conv1, net.bn1, net.relu, net.maxpool,   # the input block: stride 4
                               net.layer1, net.layer2, net.layer3)
@@ -87,9 +96,9 @@ class PretrainedCNN(nn.Module):
     """An ImageNet network with its classifier replaced by lab 4's head: one logit."""
 
     def __init__(self, arch: str = "resnet18", pretrained: bool = True, freeze: str = "none",
-                 dropout: float = 0.0, prior: float = 0.5):
+                 dropout: float = 0.0, prior: float = 0.5, drop_path: float | None = None):
         super().__init__()
-        self.trunk, self.tail, width = split_backbone(arch, pretrained)
+        self.trunk, self.tail, width = split_backbone(arch, pretrained, drop_path)
         self.drop = nn.Dropout(dropout)
         self.head = nn.Linear(2 * width, 1)                   # [mean | max] of `width` channels in, 1 out
         # buffers, not parameters: saved in the checkpoint and moved by .to(device), never trained
@@ -128,7 +137,8 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
     if name == "smallcnn":
         return SmallCNN(m["widths"], m["stem_stride"], m["stem_kernel"], m["dropout"], prior)
     return PretrainedCNN(name, pretrained=pretrained and m.get("pretrained", True),
-                         freeze=m.get("freeze", "none"), dropout=m.get("dropout", 0.0), prior=prior)
+                         freeze=m.get("freeze", "none"), dropout=m.get("dropout", 0.0), prior=prior,
+                         drop_path=m.get("drop_path"))
 
 
 def load_checkpoint(path: str | Path) -> tuple[nn.Module, dict]:

@@ -22,14 +22,24 @@ def lr_at(step: int, total: int, warmup: float) -> float:
 
 
 def param_groups(model: torch.nn.Module, weight_decay: float, lr: float,
-                 backbone_lr: float = 1.0) -> list[dict]:
+                 backbone_lr: float = 1.0, decay_layer_scale: bool = True) -> list[dict]:
     """Weight decay on weights only, not on biases and norms (lab 4); the head learns at lr,
-    the rest (the pretrained backbone) at lr * backbone_lr (lab 6). Frozen parameters are left out."""
+    the rest (the pretrained backbone) at lr * backbone_lr (lab 6). Frozen parameters are left out.
+
+    ConvNeXt's `layer_scale` parameters (one per block, shape (C, 1, 1)) scale
+    each residual branch; they have more than one dimension, so they count as
+    weights and are decayed, which pulls every branch towards zero. With
+    `decay_layer_scale=False` (the config's `train.decay_layer_scale: false`)
+    they are treated like the norms and biases: no decay.
+    """
+    def decayed(n: str, p: torch.Tensor) -> bool:
+        return p.ndim > 1 and (decay_layer_scale or "layer_scale" not in n)
+
     groups = []
     for is_head in (False, True):
-        ps = [p for n, p in model.named_parameters()
+        ps = [(n, p) for n, p in model.named_parameters()
               if p.requires_grad and n.startswith("head.") == is_head]
         rate = lr if is_head else lr * backbone_lr                                     # TODO 11: lr for the head, lr * backbone_lr for the rest
-        groups += [{"params": [p for p in ps if p.ndim > 1], "weight_decay": weight_decay, "lr": rate},
-                   {"params": [p for p in ps if p.ndim <= 1], "weight_decay": 0.0, "lr": rate}]
+        groups += [{"params": [p for n, p in ps if decayed(n, p)], "weight_decay": weight_decay, "lr": rate},
+                   {"params": [p for n, p in ps if not decayed(n, p)], "weight_decay": 0.0, "lr": rate}]
     return [g for g in groups if g["params"]]            # with freeze: backbone only the head is left

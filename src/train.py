@@ -43,7 +43,7 @@ from src import tracking
 from src.config import autocast, device, load_config, seed_everything
 from src.data import TARGET, Photos, assign_folds, cache_path, size_tag, train_table, worker_init
 from src.evaluate import predict, rmse, tta_of
-from src.loss import loss_fn
+from src.loss import loss_fn, to_prediction
 from src.model import build_model
 from src.optim import lr_at, param_groups
 
@@ -134,10 +134,24 @@ def main() -> None:
     # parameter group carries its own learning rate (the head at lr, a
     # pretrained backbone at lr * backbone_lr; 1.0 when the config has none).
     # The scheduler is stepped after every batch, so `total` counts batches.
-    groups = param_groups(model, t["weight_decay"], t["lr"], t.get("backbone_lr", 1.0))
+    groups = param_groups(model, t["weight_decay"], t["lr"], t.get("backbone_lr", 1.0),
+                          t.get("decay_layer_scale", True))
     opt = torch.optim.AdamW(groups, lr=t["lr"])
     total = t["epochs"] * len(train_dl)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, total, t["warmup"]))
+    kind = t.get("loss", "mse")                     # mse | bce (src/loss.py)
+
+    # `ema` (a decay such as 0.995) keeps an exponential moving average of the
+    # weights, updated after every optimiser step: with 0.995 it averages
+    # roughly the last 200 steps, about two epochs. The average, not the last
+    # weights, is what is validated and saved, so the result depends less on
+    # where the last few batches happened to leave the weights. Buffers
+    # (BatchNorm's statistics) are averaged with them.
+    ema = None
+    if t.get("ema"):
+        from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
+        ema = AveragedModel(model, multi_avg_fn=get_ema_multi_avg_fn(float(t["ema"])), use_buffers=True)
+    final = (lambda: ema.module) if ema is not None else (lambda: model)
 
     # micro_batches > 1 sends every batch through the network in that many
     # pieces and adds up their gradients before the one optimiser step: the
@@ -152,30 +166,34 @@ def main() -> None:
         for x, y in train_dl:
             x, y = x.to(dev, non_blocking=True), y.to(dev, non_blocking=True)
             opt.zero_grad(set_to_none=True)
-            loss = 0.0
+            loss = 0.0                              # the batch's MSE, whatever the training loss
             for xs, ys in zip(x.chunk(parts), y.chunk(parts), strict=True):
                 # The forward pass in bfloat16 where the GPU supports it (faster,
                 # half the memory); the loss in full precision.
                 with autocast(dev, t["amp"]):
                     logit = model(xs)
-                # MSE on the sigmoid of the logit (src/loss.py): the prediction
-                # stays in [0, 1] like the label, the loss is the square of the metric.
-                part = loss_fn(logit, ys) * (len(xs) / len(x))
-                part.backward()
-                loss += part.item()
+                # The loss of the config (src/loss.py) on the logit: MSE on its
+                # sigmoid, the square of the metric, or cross-entropy against the soft label.
+                share = len(xs) / len(x)
+                (loss_fn(logit, ys, kind) * share).backward()
+                with torch.no_grad():
+                    loss += float(((to_prediction(logit) - ys) ** 2).mean()) * share
             # Clipping the gradient norm at 1 stops a single bad batch from
             # making a huge step; in a normal step it does nothing.
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             sched.step()
+            if ema is not None:
+                ema.update_parameters(model)
             losses.append(loss)
         # train_rmse is measured on augmented photographs while the weights were
         # still changing, so it is only a rough guide; val_rmse (fold runs) is
-        # computed after the epoch on every photograph of the held-out fold.
+        # computed after the epoch on every photograph of the held-out fold,
+        # with the averaged weights when `ema` is on.
         row = {"epoch": epoch, "train_rmse": math.sqrt(np.mean(losses)),
                "seconds": round(time.time() - start)}
         if val_dl is not None:
-            row["val_rmse"] = rmse(va[TARGET], predict(model, val_dl, t["amp"], tta_of(cfg)))
+            row["val_rmse"] = rmse(va[TARGET], predict(final(), val_dl, t["amp"], tta_of(cfg)))
         log.append(row)
         tracking.log({**row, "lr": sched.get_last_lr()[0]})
         print("  " + "  ".join(f"{k} {v:.4f}" if isinstance(v, float) else f"{k} {v}"
@@ -188,7 +206,7 @@ def main() -> None:
     # network and image size from the checkpoint alone.
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    torch.save({"config": cfg, "state_dict": model.state_dict(), "fold": a.fold},
+    torch.save({"config": cfg, "state_dict": final().state_dict(), "fold": a.fold},
                out / f"{name}.pt")
     pd.DataFrame(log).to_csv(out / f"{name}_log.csv", index=False)
     summary = {}
@@ -196,7 +214,7 @@ def main() -> None:
         # One row per validation photograph: label, prediction and the columns
         # you need for error analysis. Pool the four folds' files for the
         # out-of-fold RMSE in EXPERIMENTS.md.
-        p = predict(model, val_dl, t["amp"], tta_of(cfg))
+        p = predict(final(), val_dl, t["amp"], tta_of(cfg))
         res = va[["image_id", TARGET, "eval_ok", "family"]].assign(pred=p)
         res.to_csv(out / f"{name}_val.csv", index=False)
         # The reported score leaves out the 47 photographs with eval_ok = 0,
