@@ -26,6 +26,23 @@ table, marked "no", and the next step builds on the last one that did.
 | 6 | on step 5: a 1024 × 768 portrait canvas instead of the 768 px square; landscape photographs are turned a quarter turn so every page fills the canvas; flip TTA as in step 5 | a 768 px square wastes a quarter of its pixels on grey bands beside a 4:3 page; the portrait canvas shows the whole page at 1024 px, 1.33 × finer, so fine blur survives the downscaling better | `configs/convnext_tiny_1024x768.yaml` | 0.1262 | 0.1219 | 0.1289 | 0.1203 | 0.1244 | no |
 | 7 | on step 5: an ensemble of step 5's and step 6's fold models, their two predictions averaged with equal weights, both with flip TTA; no retraining (`scripts/ensemble_val.py`). For the test set all eight fold checkpoints are averaged | the 1024 × 768 models are worse on their own but see the page at another scale and another shape, so their errors differ from the 768 px models'; averaging two partly independent predictions cancels part of each one's error. The weights are fixed at ½, not fitted on these folds | `configs/convnext_tiny_768_tta.yaml` + `configs/convnext_tiny_1024x768.yaml` | 0.1201 | 0.1143 | 0.1208 | 0.1149 | 0.1177 | yes |
 | 8 | on step 7: the ensemble's 768 px model retrained with photometric augmentation (`train.aug` in `src/data.py`: gamma 0.8–1.6, contrast 0.9–1.5, a brightness ramp of up to ±35 % across the page, each with probability 0.8; never blur or noise); the 1024 × 768 model unchanged. The augmented model alone: folds 0.1257 / 0.1124 / 0.1208 / 0.1061, out-of-fold 0.1160 | the test photographs come from other rooms: darker, with more contrast and more uneven light than the training ones (median pixel sd 53 against 40, sd of the blurred page 46 against 35, 5th percentile 41 against 60). The settings were chosen so that the augmented training photographs match the test ones in these at the median and the 90th percentile; global, gentle changes leave the page as readable as it was, so the labels stay right | `configs/convnext_tiny_768_aug.yaml` + `configs/convnext_tiny_1024x768.yaml` | 0.1197 | 0.1136 | 0.1211 | 0.1077 | 0.1154 | yes |
+| 9 | on step 8: a third model in the ensemble, ImageNet ConvNeXt-small at 768 px (50 M weights; stage 3 has 27 blocks instead of ConvNeXt-tiny's 9) with step 8's augmentation and flip TTA; the three models' predictions averaged with equal weights (`scripts/ensemble_val.py`) | the error analysis of step 7 showed most of the squared error on the most degraded pages (labels up to 0.6: 23 % of the photographs, 46 % of the squared error), which the test set has more of; telling those apart needs a stronger network, and a third model with its own mistakes averages out more of each model's error | `configs/convnext_tiny_768_aug.yaml` + `configs/convnext_tiny_1024x768.yaml` + `configs/convnext_small_768.yaml` | 0.1182 | 0.1132 | 0.1197 | 0.1065 | 0.1142 | yes |
 
-**Selected submission:** step __, `submissions/<file>.csv`, public RMSE ____,
-checkpoint `<path or link>`.
+**Selected submission:** step 9, `submissions/ens3_all.csv`, public RMSE 0.12534,
+checkpoint `<link>` (three files; sizes and SHA-256 in each folder's `SHA256SUMS.txt`).
+Step 9's three configs, each retrained on all 1841 photographs with the same 12
+epochs (`python -m src.train --fold all --config <config>`), averaged with equal
+weights and flip TTA. The all-data models have no fold of their own: the fold
+runs of the same configs validate them, as the README describes.
+
+    python -m src.predict models/convnext_tiny_768_aug/*_foldall_*.pt models/convnext_tiny_1024x768/*_foldall_*.pt models/convnext_small_768/*_foldall_*.pt --tta --out submissions/ens3_all.csv
+
+**Uploads** (public RMSE; for the record, not for choosing between steps):
+
+| submission | what | public |
+|---|---|---|
+| `convnext_tiny_768.csv` | step 4, the 4 fold models | 0.1384 |
+| `ensemble_768_1024x768.csv` | step 7, the 8 fold models | 0.1336 |
+| `ens_all2.csv` | step 7, its 2 configs trained on all photographs | 0.12763 |
+| `ens2_aug.csv` | step 8, its 2 configs trained on all photographs | 0.12789 |
+| `ens3_all.csv` | step 9, its 3 configs trained on all photographs | 0.12534 |
