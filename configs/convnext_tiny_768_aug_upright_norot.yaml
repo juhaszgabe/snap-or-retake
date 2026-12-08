@@ -1,0 +1,56 @@
+# P3b: step 20's config (configs/convnext_tiny_768_aug_upright.yaml) without the half turn: landscape
+# photographs turned upright on the square canvas (data.upright), trained with the mirror only and
+# predicted with flip TTA, as step 8's model. Step 20 got better on landscape photographs (0.1133 against
+# 0.1171 in the four-model ensemble) but its model alone got much worse on folds 0 and 3 (0.1355 and
+# 0.1239 against 0.1257 and 0.1061), with two views as with four: the half turn in training is the likely
+# cause, since the network seems to use which way up a page stands. This keeps the turn of the sideways
+# pages and nothing else; portrait photographs are prepared exactly as for step 8's model.
+#   bash /content/run_folds.sh convnext_tiny_768_aug_upright_norot
+#   python scripts/ensemble_val.py models/convnext_tiny_768_aug_upright_norot models/convnext_tiny_1024x768_aug models/convnext_small_768 models/convnext_tiny_in22k_768_aug --out models/ensemble_p3b
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # as in step 5
+  upright: true                  # P3: landscape photographs turned a quarter turn clockwise (src/data.py, fit)
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: convnext_tiny            # as in step 5
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the stride-32 stages and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  micro_batches: 1               # the batch goes through the network in this many pieces: the same step in less memory (2 on Kaggle's T4)
+  lr: 3.0e-4                     # as in step 5
+  backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
+  weight_decay: 0.01             # as in step 5
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # mirror and shift, as before
+  rot180: false                  # P3b: no half turn (step 20's model with it: 0.1228 alone)
+  aug:                           # the change of this config: global, gentle, never blur or noise (src/data.py, jitter)
+    gamma: [0.8, 1.6]            # pixel values to a power from this range: mostly darker mid-tones, as on the test set
+    contrast: [0.9, 1.5]         # the spread around the page's mean times a factor from this range: mostly more contrast
+    light: 0.35                  # a brightness ramp across the page, up to +-35 % at its edges: a lamp or a window on one side
+    # with these, the training photographs' pixel sd, light sd, 5th percentile and mean match the test
+    # photographs' at the median and the 90th percentile (train 40 / 35 / 60 / 151, test 53 / 46 / 41 / 141,
+    # augmented train 50 / 44 / 38 / 140); a gentler setting (gamma 0.75-1.35, contrast 0.8-1.25, light 0.2) barely moved them
+    p: 0.8                       # each of the three is applied with this probability
+    scale: null                  # off; [0.85, 1.0] would shrink the page by up to 15 % (another distance from the page)
+  amp: true                      # bfloat16 on a GPU that supports it; false on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
+
+predict:
+  tta: true                      # flip TTA, as in step 5
