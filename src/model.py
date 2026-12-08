@@ -81,13 +81,33 @@ def bag_mean(f: torch.Tensor, k: int) -> torch.Tensor:
     return f.view(-1, k, f.shape[1]).mean(1) if k else f
 
 def split_backbone(arch: str, pretrained: bool, drop_path: float | None = None) -> tuple[nn.Module, nn.Module, int]:
-    """A torchvision ImageNet network cut in two: the trunk, the last stage, and that stage's width.
+    """An ImageNet network cut in two: the trunk, the last stage, and that stage's width.
+
+    `arch` is a torchvision name (resnet18, convnext_tiny, ...) or "timm:" and
+    a timm ConvNeXt with its weights' tag, such as
+    "timm:convnext_tiny.fb_in22k_ft_in1k" (pretrained on ImageNet-22k, then
+    fine-tuned on ImageNet-1k; the config's `model.timm`). timm's ConvNeXt is
+    cut where torchvision's is: the trunk is the stem and stages 1-3, the tail
+    the stride-32 stage 4 with the downsampling in front of it, followed by
+    the network's own final LayerNorm (see below).
 
     `drop_path` sets the network's stochastic depth (the probability, growing
     towards the last block, that a residual block is skipped during training);
-    None keeps torchvision's default (ConvNeXt-tiny 0.1, -small 0.4,
-    EfficientNet 0.2). ResNets have none.
+    None keeps the library's default (torchvision: ConvNeXt-tiny 0.1, -small
+    0.4, EfficientNet 0.2; timm: 0, so set it in the config). ResNets have none.
     """
+    if arch.startswith("timm:"):
+        import timm                                   # only needed for these networks
+        extra = {} if drop_path is None else {"drop_path_rate": float(drop_path)}
+        net = timm.create_model(arch[len("timm:"):], pretrained=pretrained, **extra)
+        if not hasattr(net, "stages") or len(net.stages) != 4:
+            raise ValueError(f"{arch}: only timm's four-stage ConvNeXt networks are supported")
+        # The classifier's Linear is left out, as torchvision's is, but its LayerNorm is kept
+        # at the end of the tail, applied at every position before the pooling: the 22k
+        # weights' last stage puts out features about 10 x larger than torchvision's
+        # (mean |value| 1.3 against 0.14, peaks near 280 against 7, measured on training
+        # photographs), and without their own norm the head's first steps overshoot.
+        return nn.Sequential(net.stem, *net.stages[:3]), nn.Sequential(net.stages[3], net.head.norm), net.num_features
     extra = {} if drop_path is None else {"stochastic_depth_prob": float(drop_path)}
     if extra and arch.startswith("resnet"):
         raise ValueError("drop_path: torchvision's ResNets have no stochastic depth")
@@ -153,7 +173,9 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
     name = m.get("name", "smallcnn")
     if name == "smallcnn":
         return SmallCNN(m["widths"], m["stem_stride"], m["stem_kernel"], m["dropout"], prior)
-    return PretrainedCNN(name, pretrained=pretrained and m.get("pretrained", True),
+    # `model.timm` names a timm network and its weights; `model.name` is then only the run's label
+    arch = f"timm:{m['timm']}" if m.get("timm") else name
+    return PretrainedCNN(arch, pretrained=pretrained and m.get("pretrained", True),
                          freeze=m.get("freeze", "none"), dropout=m.get("dropout", 0.0), prior=prior,
                          drop_path=m.get("drop_path"))
 

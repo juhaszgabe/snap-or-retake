@@ -9,6 +9,9 @@ scikit-learn==1.5.2
 opencv-python-headless==4.10.0.84
 pillow==10.4.0
 
+# timm's ConvNeXt with ImageNet-22k weights (configs/convnext_tiny_in22k_768_aug.yaml)
+timm==1.0.31
+
 matplotlib==3.9.2
 seaborn==0.13.2
 

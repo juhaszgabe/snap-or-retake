@@ -26,14 +26,17 @@ def param_groups(model: torch.nn.Module, weight_decay: float, lr: float,
     """Weight decay on weights only, not on biases and norms (lab 4); the head learns at lr,
     the rest (the pretrained backbone) at lr * backbone_lr (lab 6). Frozen parameters are left out.
 
-    ConvNeXt's `layer_scale` parameters (one per block, shape (C, 1, 1)) scale
-    each residual branch; they have more than one dimension, so they count as
-    weights and are decayed, which pulls every branch towards zero. With
-    `decay_layer_scale=False` (the config's `train.decay_layer_scale: false`)
-    they are treated like the norms and biases: no decay.
+    ConvNeXt's layer-scale parameters (one per block, scaling each residual
+    branch: torchvision's `layer_scale`, shape (C, 1, 1); timm's `gamma`,
+    shape (C,)) are decayed like weights by default, which pulls every branch
+    towards zero; torchvision's are by their shape, timm's are named here so
+    that both networks train alike. With `decay_layer_scale=False` (the
+    config's `train.decay_layer_scale: false`) neither is decayed.
     """
     def decayed(n: str, p: torch.Tensor) -> bool:
-        return p.ndim > 1 and (decay_layer_scale or "layer_scale" not in n)
+        if "layer_scale" in n or n.endswith(".gamma"):
+            return decay_layer_scale
+        return p.ndim > 1
 
     groups = []
     for is_head in (False, True):
