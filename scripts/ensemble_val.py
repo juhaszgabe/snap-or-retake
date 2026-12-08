@@ -37,7 +37,7 @@ STEP = 20                                   # weights in steps of 1/20 = 0.05
 
 
 def fold_file(folder: Path, k: int) -> Path:
-    files = sorted(folder.glob(f"*_fold{k}_*_val.csv"))
+    files = sorted(folder.glob(f"*_fold{k}_*val.csv"))
     if len(files) != 1:
         sys.exit(f"expected one *_fold{k}_*_val.csv in {folder}, found {len(files)}")
     return files[0]

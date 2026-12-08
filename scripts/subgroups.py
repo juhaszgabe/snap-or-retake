@@ -36,7 +36,7 @@ def pooled(folders: list[str], folds: int) -> pd.DataFrame:
     for k in range(folds):
         frames = []
         for d in folders:
-            files = sorted(Path(d).glob(f"*_fold{k}_*_val.csv"))
+            files = sorted(Path(d).glob(f"*_fold{k}_*val.csv"))
             if len(files) != 1:
                 sys.exit(f"expected one *_fold{k}_*_val.csv in {d}, found {len(files)}")
             frames.append(pd.read_csv(files[0]).sort_values("image_id").reset_index(drop=True))
