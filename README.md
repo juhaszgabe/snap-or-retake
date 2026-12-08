@@ -209,7 +209,7 @@ a result: the run starts before the seed is set.
 |---|---|
 | `configs/reference.yaml` | data paths, image size, the network's widths, the training schedule |
 | `src/config.py` | reads the config; the seed, the device, mixed precision |
-| `src/data.py` | the tables, the folds, the resize, the letterbox, the augmentation: everything that touches pixels |
+| `src/data.py` | the tables, the folds, the resize, the letterbox, the crops (`data.crops`), the augmentation: everything that touches pixels |
 | `src/model.py` | the network, and loading it back from a checkpoint |
 | `src/loss.py` | the loss, and how the network's output becomes a prediction: change the two together |
 | `src/optim.py` | the parameter groups and the learning-rate schedule |

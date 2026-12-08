@@ -157,6 +157,35 @@ def jitter(im: np.ndarray, aug: dict) -> np.ndarray:
     return (np.clip(x, 0, 1) * 255 + 0.5).astype(np.uint8)
 
 
+def jitter_crops(im: np.ndarray, boxes, crop: int, aug: dict) -> list[np.ndarray]:
+    """`jitter` without `scale` on the whole photograph `im`, but computed only for the crops at `boxes`.
+
+    The same changes as cropping `jitter(im, aug)`, at a fraction of the cost
+    on a 2048 px photograph: gamma and contrast depend only on a pixel's value,
+    so they become one 256-entry table, with the contrast's mean taken over the
+    whole photograph from its histogram; the light ramp is evaluated in the
+    whole photograph's coordinates, so it still runs across the page.
+    """
+    p = aug.get("p", 0.8)
+    h, w = im.shape
+    lut = np.arange(256, dtype=np.float32) / 255
+    if aug.get("gamma") and np.random.rand() < p:
+        lo, hi = aug["gamma"]
+        lut = lut ** float(np.exp(np.random.uniform(np.log(lo), np.log(hi))))
+    if aug.get("contrast") and np.random.rand() < p:
+        hist = np.bincount(im.ravel(), minlength=256)
+        m = float((hist * lut).sum() / hist.sum())
+        lut = m + (lut - m) * np.random.uniform(*aug["contrast"])
+    out = [lut[im[t:t + crop, l:l + crop]] for t, l in boxes]
+    if aug.get("light") and np.random.rand() < p:
+        a, th = np.random.uniform(0, aug["light"]), np.random.uniform(0, 2 * np.pi)
+        v = np.linspace(-1, 1, h, dtype=np.float32)[:, None]
+        u = np.linspace(-1, 1, w, dtype=np.float32)[None, :]
+        out = [x * (1 + a * (np.cos(th) * u[:, l:l + crop] + np.sin(th) * v[t:t + crop]))
+               for x, (t, l) in zip(out, boxes, strict=True)]
+    return [(np.clip(x, 0, 1) * 255 + 0.5).astype(np.uint8) for x in out]
+
+
 class Photos(Dataset):
     """Photographs from the resize cache, letterboxed, as float tensors (1, height, width) in [0, 1].
 
@@ -196,6 +225,147 @@ class Photos(Dataset):
         x = torch.from_numpy(np.ascontiguousarray(x)[None]).float().div_(255)
         y = torch.tensor(self.targets[i]) if self.targets is not None else torch.tensor(float("nan"))
         return x, y
+
+
+def text_windows(im: np.ndarray, crop: int) -> np.ndarray:
+    """(top, left) of the crop windows that lie on the page's text, in reading order.
+
+    Candidate windows of crop x crop px sit on a half-overlapping grid. Text
+    is small dark marks on bright paper: a morphological black-hat (closing
+    minus the image, with a kernel a little wider than a letter's stroke)
+    responds to exactly that, and hardly to the edge of a desk, a shadow or a
+    blank sheet. A window is kept if its mean brightness is in the brighter
+    half of all windows and its mean black-hat in the upper half of those.
+    Measured on a 1/4 copy, so it costs little next to decoding the photograph.
+    """
+    h, w = im.shape
+    step, f = crop // 2, 4
+    small = cv2.resize(im, (max(1, w // f), max(1, h // f)), interpolation=cv2.INTER_AREA)
+    ink = cv2.morphologyEx(small, cv2.MORPH_BLACKHAT, np.ones((5, 5), np.uint8)).astype(np.float32)
+    small = small.astype(np.float32)
+    def starts(n: int) -> list[int]:
+        s = list(range(0, n - crop + 1, step))
+        return s if s[-1] == n - crop else s + [n - crop]
+    boxes = np.array([(t, l) for t in starts(h) for l in starts(w)])
+    def window(a: np.ndarray, t: int, l: int) -> np.ndarray:
+        return a[t // f:max(t // f + 1, (t + crop) // f), l // f:max(l // f + 1, (l + crop) // f)]
+    stats = np.array([(window(small, t, l).mean(), window(ink, t, l).mean()) for t, l in boxes])
+    bright = stats[:, 0] >= np.median(stats[:, 0])
+    text = bright & (stats[:, 1] >= np.median(stats[bright, 1]))
+    return boxes[text] if text.any() else boxes
+
+
+class Crops(Dataset):
+    """Photographs as bags of crops at full resolution: (K, 1, crop, crop) float tensors in [0, 1].
+
+    The config's `data.crops` switches this on (`make_dataset`); `image_size`
+    is then the side of each square crop. Every photograph is read from the
+    original JPEG in data/raw and scaled so that its long side is
+    `long_side` px (2048, the size of the test photographs; a few training
+    photographs are smaller), so that letters have the same size in every
+    photograph. Crops are taken only where `text_windows` finds text.
+
+    Training (`augment`): `train` random text windows, each moved by up to a
+    quarter of a crop, mirrored with probability 1/2 and, with `rot90`, turned
+    by a random number of quarter turns (pages lie sideways in a sixth of the
+    test photographs); the config's `train.aug` changes the whole photograph
+    before cropping, so its light ramp runs across the page as before.
+    Prediction: `eval` windows spread evenly over the text windows in reading
+    order, the same every time. Nothing is blurred or sharpened: crops are cut
+    from the full-resolution pixels, which is the point.
+    """
+
+    def __init__(self, paths, targets=None, crop: int = 256, crops: dict | None = None,
+                 augment: bool = False, aug: dict | None = None):
+        c = crops or {}
+        self.paths = list(paths)
+        self.targets = None if targets is None else np.asarray(targets, np.float32)
+        self.crop, self.long_side = int(crop), int(c.get("long_side", 2048))
+        self.k = int(c.get("train", 8)) if augment else int(c.get("eval", 16))
+        self.rot90, self.augment = bool(c.get("rot90", False)), augment
+        self.aug = aug if augment else None
+
+    def __len__(self) -> int:
+        return len(self.paths)
+
+    def photo(self, i: int) -> np.ndarray:
+        """The photograph in grey, long side `long_side`, padded with mid-grey up to at least one crop."""
+        im = cv2.imread(str(self.paths[i]), cv2.IMREAD_GRAYSCALE)
+        if im is None:
+            raise FileNotFoundError(self.paths[i])
+        h, w = im.shape
+        s = self.long_side / max(h, w)
+        if s != 1.0:
+            im = cv2.resize(im, (round(w * s), round(h * s)),
+                            interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
+        h, w = im.shape
+        if h < self.crop or w < self.crop:
+            im = np.pad(im, ((0, max(0, self.crop - h)), (0, max(0, self.crop - w))), constant_values=GREY)
+        return im
+
+    def __getitem__(self, i: int):
+        im = self.photo(i)
+        boxes = text_windows(im, self.crop)            # on the photograph as it is, before any augmentation
+        h, w, c = *im.shape, self.crop
+        if self.augment:
+            pick = boxes[np.random.choice(len(boxes), self.k, replace=len(boxes) < self.k)]
+            d = c // 4
+            pick = pick + np.random.randint(-d, d + 1, size=pick.shape)
+            pick = np.clip(pick, 0, [h - c, w - c])
+        else:
+            pick = boxes[np.linspace(0, len(boxes) - 1, self.k).round().astype(int)]
+        if self.aug:                                   # train.aug on the whole photograph, computed for the crops only
+            crops = jitter_crops(im, pick, c, self.aug)
+        else:
+            crops = [im[t:t + c, l:l + c] for t, l in pick]
+        out = []
+        for x in crops:
+            if self.augment:
+                if np.random.rand() < 0.5:
+                    x = x[:, ::-1]
+                if self.rot90:
+                    x = np.rot90(x, np.random.randint(4))
+            out.append(np.ascontiguousarray(x))
+        x = torch.from_numpy(np.stack(out)[:, None]).float().div_(255)
+        y = torch.tensor(self.targets[i]) if self.targets is not None else torch.tensor(float("nan"))
+        return x, y
+
+
+# ------------------------------------------------------------------ the dataset a config asks for
+
+def crops_of(cfg: dict) -> dict | None:
+    """The config's `data.crops` settings, or None for whole letterboxed photographs."""
+    return cfg["data"].get("crops") or None
+
+
+def photo_path(cfg: dict, split: str, image_id: str) -> Path:
+    """Where the dataset reads a photograph: the original in data/raw for crops, else the resized copy."""
+    if crops_of(cfg):
+        return Path(cfg["data"]["raw"]) / split / f"{image_id}.jpg"
+    return cache_path(cfg, split, image_id)
+
+
+def run_tag(cfg: dict) -> str:
+    """The input part of run names: 768 or 1024x768 for whole photographs, crops256 for bags of crops."""
+    size = cfg["data"]["image_size"]
+    return f"crops{canvas(size)[0]}" if crops_of(cfg) else size_tag(size)
+
+
+def make_dataset(cfg: dict, split: str, ids, targets=None, augment: bool = False) -> Dataset:
+    """The photographs `ids` of `split` as the config's network sees them: letterboxed, or as bags of crops.
+
+    `augment` only for the training loader. Every script builds its data here,
+    so training, validation, rescoring and prediction cannot prepare an image
+    in two different ways.
+    """
+    d, t = cfg["data"], cfg["train"]
+    paths = [photo_path(cfg, split, i) for i in ids]
+    if crops_of(cfg):
+        return Crops(paths, targets, crop=canvas(d["image_size"])[0], crops=crops_of(cfg),
+                     augment=augment, aug=t.get("aug"))
+    if augment:
+        return Photos(paths, targets, size=d["image_size"], augment=True, max_shift=t["max_shift"], aug=t.get("aug"))
+    return Photos(paths, targets, size=d["image_size"])
 
 
 def worker_init(worker_id: int) -> None:

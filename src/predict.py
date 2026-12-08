@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 from torch.utils.data import DataLoader
 
-from src.data import TARGET, Photos, cache_path, test_table
+from src.data import TARGET, make_dataset, photo_path, test_table
 from src.evaluate import predict, tta_of
 from src.model import load_checkpoint
 
@@ -36,12 +36,12 @@ def main() -> None:
     for ck in a.checkpoints:
         model, cfg = load_checkpoint(ck)
         sub = test_table(cfg)
-        paths = [cache_path(cfg, "test", i) for i in sub["image_id"]]
+        paths = [photo_path(cfg, "test", i) for i in sub["image_id"]]
         missing = [p for p in paths if not p.exists()]
         if missing:
             raise SystemExit(f"{len(missing)} test photographs are not resized yet; "
                              f"run python -m src.prepare first")
-        dl = DataLoader(Photos(paths, size=cfg["data"]["image_size"]),
+        dl = DataLoader(make_dataset(cfg, "test", sub["image_id"]),
                         batch_size=a.batch_size, num_workers=a.workers)
         tta = a.tta or tta_of(cfg)
         preds.append(predict(model, dl, cfg["train"]["amp"], tta))

@@ -63,9 +63,22 @@ class SmallCNN(nn.Module):
         nn.init.constant_(self.head.bias, math.log(p / (1 - p)))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x, k = unbag(x)
         f = self.features((x - self.in_mean) / self.in_std)
         f = torch.cat([f.mean((2, 3)), f.amax((2, 3))], dim=1)
-        return self.head(self.drop(f)).squeeze(1)
+        return self.head(self.drop(bag_mean(f, k))).squeeze(1)
+
+
+def unbag(x: torch.Tensor) -> tuple[torch.Tensor, int]:
+    """Bags of crops (N, K, 1, H, W) as one batch of N * K crops, and K; whole photographs pass with K = 0."""
+    if x.dim() == 5:
+        return x.flatten(0, 1), x.shape[1]
+    return x, 0
+
+
+def bag_mean(f: torch.Tensor, k: int) -> torch.Tensor:
+    """The pooled features of each photograph's K crops averaged into one row per photograph (K = 0: as they are)."""
+    return f.view(-1, k, f.shape[1]).mean(1) if k else f
 
 def split_backbone(arch: str, pretrained: bool, drop_path: float | None = None) -> tuple[nn.Module, nn.Module, int]:
     """A torchvision ImageNet network cut in two: the trunk, the last stage, and that stage's width.
@@ -122,12 +135,16 @@ class PretrainedCNN(nn.Module):
         return self
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: (N, 1, H, W) grey photographs in [0, 1], as Photos returns them
+        # x: (N, 1, H, W) grey photographs in [0, 1], as Photos returns them, or
+        # (N, K, 1, H, W) bags of K crops, as Crops returns them: every crop goes
+        # through the network on its own, and the photograph's K pooled feature
+        # rows are averaged before the head, so it still gives one logit per photograph
+        x, k = unbag(x)
         x = x.expand(-1, 3, -1, -1)                           # grey -> R = G = B, a view with no copy
         x = (x - self.rgb_mean) / self.rgb_std                # standardised like ImageNet
         f = self.tail(self.trunk(x))
-        f = torch.cat([f.mean((2, 3)), f.amax((2, 3))], dim=1)   # (N, 2 * width)
-        return self.head(self.drop(f)).squeeze(1)
+        f = torch.cat([f.mean((2, 3)), f.amax((2, 3))], dim=1)   # (N [* K], 2 * width)
+        return self.head(self.drop(bag_mean(f, k))).squeeze(1)
 
 def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Module:
     """The network the config names. `pretrained=False` only skips the ImageNet download

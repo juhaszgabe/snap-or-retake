@@ -27,7 +27,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from src.config import load_config
-from src.data import TARGET, Photos, assign_folds, cache_path, train_table
+from src.data import TARGET, assign_folds, make_dataset, train_table
 from src.evaluate import predict, rmse, tta_of
 from src.model import build_model
 
@@ -56,7 +56,7 @@ def main() -> int:
     if not ckpts:
         sys.exit(f"no fold checkpoints (*_fold<k>_*.pt) in {a.model_dir}")
     tta = tta_of(cfg)
-    d, t = cfg["data"], cfg["train"]
+    t = cfg["train"]
     df = train_table(cfg)
     df["fold"] = assign_folds(df, cfg["split"]["column"], cfg["split"]["n_folds"])
     out = Path(a.out)
@@ -71,7 +71,7 @@ def main() -> int:
         va = df[df["fold"] == k]
         model = build_model(ck["config"], pretrained=False)   # every weight comes from the checkpoint
         model.load_state_dict(ck["state_dict"])
-        ds = Photos([cache_path(cfg, "train", i) for i in va["image_id"]], va[TARGET], size=d["image_size"])
+        ds = make_dataset(cfg, "train", va["image_id"], va[TARGET])
         dl = DataLoader(ds, batch_size=t["batch_size"], num_workers=t["num_workers"], pin_memory=True)
         p = predict(model, dl, t["amp"], tta)
         res = va[["image_id", TARGET, "eval_ok", "family"]].assign(pred=p)

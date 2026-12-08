@@ -1,0 +1,61 @@
+# P1: a fourth model for step 13's ensemble that never sees the whole photograph: bags of crops cut at
+# full resolution from the page's text (src/data.py, Crops), each through ConvNeXt-tiny, the crops'
+# pooled features averaged into one prediction per photograph (src/model.py, bag_mean).
+# At 768 px a letter is 4-7 px tall, at 2048 px 10-20 px: the crops show whether the strokes themselves
+# are sharp, which is what OCR depends on. Sharpness measured on 64 px tiles of the original photographs
+# tracks the label better than on 768 px copies (edge strength, 90th percentile: Spearman +0.46 against
+# +0.27). Crops also never show the frame, so the test's 1:2 and sideways photographs look like any
+# other text. The whole-page view (shadows, page partly outside the frame) stays with the other three.
+#   python scripts/sanity.py --config configs/convnext_tiny_crops256.yaml
+#   bash /content/run_folds.sh convnext_tiny_crops256
+#   python scripts/ensemble_val.py models/convnext_tiny_768_aug models/convnext_tiny_1024x768_aug models/convnext_small_768 models/convnext_tiny_crops256 --out models/ensemble_p1
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 256                # with crops: the side of each square crop, in full-resolution pixels
+  crops:                         # the change of this config: bags of crops instead of the letterboxed photograph
+    long_side: 2048              # every photograph scaled to this long side first (the test photographs' size), read from raw/
+    train: 8                     # random text crops per photograph in training (8 x 256^2 px: about one 768 px image)
+    eval: 16                     # fixed crops per photograph for validation and test, spread over the text
+    rot90: true                  # training crops also turned by random quarter turns: text lies sideways in a sixth of the test photographs
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: convnext_tiny            # as in step 5, on crops
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the stride-32 stages and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  micro_batches: 1               # the batch goes through the network in this many pieces: the same step in less memory (2 on Kaggle's T4)
+  lr: 3.0e-4                     # as in step 5
+  backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
+  weight_decay: 0.01             # as in step 5
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # not used with crops: each crop is moved by up to a quarter of its side instead
+  aug:                           # as in step 8, on the whole photograph before cropping (src/data.py, jitter)
+    gamma: [0.8, 1.6]            # pixel values to a power from this range: mostly darker mid-tones, as on the test set
+    contrast: [0.9, 1.5]         # the spread around the page's mean times a factor from this range: mostly more contrast
+    light: 0.35                  # a brightness ramp across the page, up to +-35 % at its edges: a lamp or a window on one side
+    # with these, the training photographs' pixel sd, light sd, 5th percentile and mean match the test
+    # photographs' at the median and the 90th percentile (train 40 / 35 / 60 / 151, test 53 / 46 / 41 / 141,
+    # augmented train 50 / 44 / 38 / 140); a gentler setting (gamma 0.75-1.35, contrast 0.8-1.25, light 0.2) barely moved them
+    p: 0.8                       # each of the three is applied with this probability
+    scale: null                  # off; [0.85, 1.0] would shrink the page by up to 15 % (another distance from the page)
+  amp: true                      # bfloat16 on a GPU that supports it; false on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
+
+predict:
+  tta: true                      # flip TTA, as in step 5

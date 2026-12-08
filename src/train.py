@@ -41,14 +41,14 @@ from torch.utils.data import DataLoader
 
 from src import tracking
 from src.config import autocast, device, load_config, seed_everything
-from src.data import TARGET, Photos, assign_folds, cache_path, size_tag, train_table, worker_init
+from src.data import TARGET, assign_folds, make_dataset, run_tag, train_table, worker_init
 from src.evaluate import predict, rmse, tta_of
 from src.loss import loss_fn, to_prediction
 from src.model import build_model
 from src.optim import lr_at, param_groups
 
 
-def pixel_stats(ds: Photos, n: int = 200) -> tuple[float, float]:
+def pixel_stats(ds, n: int = 200) -> tuple[float, float]:
     """Mean and standard deviation of the pixels of up to `n` training photographs.
 
     The photographs are spread evenly over the table, not the first `n`, which
@@ -74,10 +74,10 @@ def main() -> None:
     cfg = load_config(a.config) if a.config else load_config()
     if a.seed is not None:
         cfg["seed"] = a.seed
-    d, t = cfg["data"], cfg["train"]
+    t = cfg["train"]
     # The run's name ends up in every file it writes; keep it unique if you
     # change something that is not in it (or pass another --out).
-    name = f"{cfg['model'].get('name', 'smallcnn')}_{size_tag(d['image_size'])}_fold{a.fold}_seed{cfg['seed']}"
+    name = f"{cfg['model'].get('name', 'smallcnn')}_{run_tag(cfg)}_fold{a.fold}_seed{cfg['seed']}"
     # Weights & Biases, before the seed is set: whatever the logging does, it
     # cannot change a random number the training draws. The --out folder is
     # the group, so the four fold runs of one experiment sit together.
@@ -106,8 +106,8 @@ def main() -> None:
     # photographs. The generator seeds the shuffling, worker_init the
     # augmentation in each worker process.
     def loader(rows, augment):
-        ds = Photos([cache_path(cfg, "train", i) for i in rows["image_id"]], rows[TARGET],
-                    size=d["image_size"], augment=augment, max_shift=t["max_shift"], aug=t.get("aug"))
+        # whole letterboxed photographs, or bags of full-resolution crops with data.crops
+        ds = make_dataset(cfg, "train", rows["image_id"], rows[TARGET], augment=augment)
         g = torch.Generator().manual_seed(cfg["seed"])
         return DataLoader(ds, batch_size=t["batch_size"], shuffle=augment, drop_last=augment,
                           num_workers=t["num_workers"], pin_memory=True, generator=g,
@@ -124,8 +124,7 @@ def main() -> None:
     dev = device()
     model = build_model(cfg, prior=float(tr[TARGET].mean()))
     if hasattr(model, "in_mean"):                   # a pretrained network brings its own statistics
-        mean, std = pixel_stats(Photos([cache_path(cfg, "train", i) for i in tr["image_id"]],
-                                       size=d["image_size"]))
+        mean, std = pixel_stats(make_dataset(cfg, "train", tr["image_id"]))
         model.in_mean.fill_(mean)
         model.in_std.fill_(std)
     model.to(dev)
