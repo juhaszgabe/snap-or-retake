@@ -28,7 +28,7 @@ from torch.utils.data import DataLoader
 
 from src.config import load_config
 from src.data import TARGET, assign_folds, make_dataset, train_table
-from src.evaluate import predict, rmse, tta_of
+from src.evaluate import predict, rmse, tta_of, views_name
 from src.model import build_model
 
 # settings that may differ from the checkpoints' config: they do not change the trained weights
@@ -77,7 +77,7 @@ def main() -> int:
         res = va[["image_id", TARGET, "eval_ok", "family"]].assign(pred=p)
         res.to_csv(out / f"{path.stem}_val.csv", index=False)
         ok = res["eval_ok"] == 1
-        print(f"{path.stem}: fold {k}{', flip TTA' if tta else ''}: RMSE "
+        print(f"{path.stem}: fold {k}{', ' + views_name(tta) if tta > 1 else ''}: RMSE "
               f"{rmse(res.loc[ok, TARGET], res.loc[ok, 'pred']):.4f} on {int(ok.sum())} photographs (eval_ok)")
     print(f"-> {out}; pool the folds with: python scripts/oof.py {out}")
     return 0

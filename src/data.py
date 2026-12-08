@@ -76,7 +76,7 @@ def size_tag(size) -> str:
     return str(h) if h == w else f"{h}x{w}"
 
 
-def fit(path: Path, size) -> np.ndarray:
+def fit(path: Path, size, upright: bool = False) -> np.ndarray:
     """The photograph as grey uint8, turned if needed and resized to be as large as fits the canvas.
 
     `size` is the config's image_size: one number for a square, [height, width]
@@ -84,7 +84,10 @@ def fit(path: Path, size) -> np.ndarray:
     photograph is first turned a quarter turn clockwise (and a portrait one on
     a landscape rectangle), so that the page fills the canvas instead of a
     strip of it: the landscape photographs are portrait pages held sideways.
-    On a square nothing is turned.
+    On a square nothing is turned, unless `upright` (the config's
+    `data.upright`): then a landscape photograph is turned a quarter turn
+    clockwise there too, so that every page stands upright or upside down,
+    never sideways.
 
     Area averaging when shrinking, so that fine blur survives the resize as
     well as it can; that blur is what the label is mostly about. Grey, as in
@@ -93,7 +96,7 @@ def fit(path: Path, size) -> np.ndarray:
     im = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
     H, W = canvas(size)
     h, w = im.shape
-    if (H > W and w > h) or (W > H and h > w):
+    if (H > W and w > h) or (W > H and h > w) or (upright and H == W and w > h):
         im = cv2.rotate(im, cv2.ROTATE_90_CLOCKWISE)
         h, w = im.shape
     s = min(H / h, W / w)
@@ -113,9 +116,9 @@ def place(im: np.ndarray, size) -> np.ndarray:
     return out
 
 
-def letterbox(path: Path, size) -> np.ndarray:
+def letterbox(path: Path, size, upright: bool = False) -> np.ndarray:
     """The photograph as grey uint8 (height, width), as large as fits, centred on mid-grey."""
-    return place(fit(path, size), size)
+    return place(fit(path, size, upright), size)
 
 
 def jitter(im: np.ndarray, aug: dict) -> np.ndarray:
@@ -197,26 +200,37 @@ class Photos(Dataset):
     config's `train.aug`) the photograph is first changed gently in scale,
     gamma, contrast and light, as `jitter` describes; without it, nothing else
     happens and the same random numbers are drawn as before.
+
+    `upright` (the config's `data.upright`) turns landscape photographs upright
+    on a square canvas too (`fit`), in training and prediction alike. With
+    `rot180` (the config's `train.rot180`) a training photograph is also
+    turned a half turn with probability 1/2, so that the network does not
+    learn which way up a page stands: the quarter turn cannot know which way a
+    page was lying. Without it, no extra random number is drawn.
     """
 
     def __init__(self, paths, targets=None, size=768, augment: bool = False,
-                 max_shift: int = 16, aug: dict | None = None):
+                 max_shift: int = 16, aug: dict | None = None,
+                 upright: bool = False, rot180: bool = False):
         self.paths = list(paths)
         self.targets = None if targets is None else np.asarray(targets, np.float32)
         self.size, self.augment, self.max_shift = canvas(size), augment, max_shift
         self.aug = aug if augment else None
+        self.upright, self.rot180 = bool(upright), bool(rot180) and augment
 
     def __len__(self) -> int:
         return len(self.paths)
 
     def __getitem__(self, i: int):
         if self.aug:
-            x = place(jitter(fit(self.paths[i], self.size), self.aug), self.size)
+            x = place(jitter(fit(self.paths[i], self.size, self.upright), self.aug), self.size)
         else:
-            x = letterbox(self.paths[i], self.size)
+            x = letterbox(self.paths[i], self.size, self.upright)
         if self.augment:
             if np.random.rand() < 0.5:
                 x = x[:, ::-1]
+            if self.rot180 and np.random.rand() < 0.5:
+                x = x[::-1, ::-1]
             s = self.max_shift
             if s:
                 pad = np.pad(x, s, constant_values=GREY)
@@ -363,9 +377,11 @@ def make_dataset(cfg: dict, split: str, ids, targets=None, augment: bool = False
     if crops_of(cfg):
         return Crops(paths, targets, crop=canvas(d["image_size"])[0], crops=crops_of(cfg),
                      augment=augment, aug=t.get("aug"))
+    upright = bool(d.get("upright", False))
     if augment:
-        return Photos(paths, targets, size=d["image_size"], augment=True, max_shift=t["max_shift"], aug=t.get("aug"))
-    return Photos(paths, targets, size=d["image_size"])
+        return Photos(paths, targets, size=d["image_size"], augment=True, max_shift=t["max_shift"], aug=t.get("aug"),
+                      upright=upright, rot180=t.get("rot180", False))
+    return Photos(paths, targets, size=d["image_size"], upright=upright)
 
 
 def worker_init(worker_id: int) -> None:

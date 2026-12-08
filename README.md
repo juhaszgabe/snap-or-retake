@@ -213,7 +213,7 @@ a result: the run starts before the seed is set.
 | `src/model.py` | the network, and loading it back from a checkpoint |
 | `src/loss.py` | the loss, and how the network's output becomes a prediction: change the two together |
 | `src/optim.py` | the parameter groups and the learning-rate schedule |
-| `src/evaluate.py` | predictions for a set of photographs, and the RMSE |
+| `src/evaluate.py` | predictions for a set of photographs, with 1, 2 or 4 views (`predict.tta`), and the RMSE |
 | `src/prepare.py` | resizes every photograph once to 1024 px on the long side |
 | `src/train.py` | one training run, on three folds or on all of them: puts the pieces above together |
 | `src/predict.py` | one or more checkpoints in, a submission out |
