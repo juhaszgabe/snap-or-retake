@@ -1,0 +1,46 @@
+# N1, the pretraining: ConvNeXt-tiny learns, without labels, which of two copies of a photograph is more
+# degraded (src/pretrain.py, src/degrade.py), on every training and test photograph. The rules allow
+# pretraining on the test images without labels; it shows the network the test set's rooms and phones.
+# Its trunk and tail then start the training on the labels (configs/convnext_tiny_768_aug_rank.yaml).
+#   python -m src.pretrain --config configs/pretrain_rank_768.yaml --out models/pretrain_rank_768
+# At the end it prints the go / no-go: the rank correlation of its score with the label on the original
+# training photographs (no label is used in training).
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # as the model it starts (step 8's)
+
+split:                           # only for the check at the end (Spearman by fold)
+  column: group_strict
+  n_folds: 4
+
+model:
+  name: convnext_tiny            # the network of step 8's model, from its ImageNet weights
+  pretrained: true
+  dropout: 0.0
+
+pretrain:
+  splits: [train, test]          # every photograph, without labels: 1841 + 1628
+  kinds: [blur, motion, resolution, jpeg, noise, fade]   # src/degrade.py
+  min_gap: 0.15                  # the smallest difference of strength within a pair
+  p_original: 0.3                # how often the less degraded copy is the photograph itself
+  epochs: 8
+  batch_size: 8                  # pairs: 16 images per step, as in training
+  lr: 3.0e-4                     # as in training
+  weight_decay: 0.01
+  warmup: 0.1
+  max_shift: 16                  # mirror and shift, the same for both copies of a pair
+  aug:                           # step 8's photometric augmentation, the same for both copies of a pair
+    gamma: [0.8, 1.6]
+    contrast: [0.9, 1.5]
+    light: 0.35
+    p: 0.8
+  amp: true                      # bfloat16 on a GPU that supports it
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake

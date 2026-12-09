@@ -44,7 +44,7 @@ from src.config import autocast, device, load_config, seed_everything
 from src.data import TARGET, assign_folds, make_dataset, run_tag, train_table, worker_init
 from src.evaluate import predict, rmse, tta_of
 from src.loss import loss_fn, to_prediction
-from src.model import build_model
+from src.model import build_model, init_backbone
 from src.optim import lr_at, param_groups
 
 
@@ -123,6 +123,9 @@ def main() -> None:
     # checkpoint and predict.py applies exactly the same standardisation.
     dev = device()
     model = build_model(cfg, prior=float(tr[TARGET].mean()))
+    if cfg["model"].get("init_from"):               # trunk and tail from src/pretrain.py; the head starts afresh
+        n = init_backbone(model, cfg["model"]["init_from"])
+        print(f"{n} tensors of the trunk and tail from {cfg['model']['init_from']}")
     if hasattr(model, "in_mean"):                   # a pretrained network brings its own statistics
         mean, std = pixel_stats(make_dataset(cfg, "train", tr["image_id"]))
         model.in_mean.fill_(mean)

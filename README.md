@@ -210,12 +210,13 @@ a result: the run starts before the seed is set.
 | `configs/reference.yaml` | data paths, image size, the network's widths, the training schedule |
 | `src/config.py` | reads the config; the seed, the device, mixed precision |
 | `src/data.py` | the tables, the folds, the resize, the letterbox, the crops (`data.crops`), the augmentation: everything that touches pixels |
-| `src/model.py` | the network, and loading it back from a checkpoint |
+| `src/model.py` | the network, loading it back from a checkpoint, and starting it from a pretraining (`model.init_from`) |
 | `src/loss.py` | the loss, and how the network's output becomes a prediction: change the two together |
 | `src/optim.py` | the parameter groups and the learning-rate schedule |
 | `src/evaluate.py` | predictions for a set of photographs, with 1, 2 or 4 views (`predict.tta`), and the RMSE |
 | `src/prepare.py` | resizes every photograph once to 1024 px on the long side |
 | `src/train.py` | one training run, on three folds or on all of them: puts the pieces above together |
+| `src/pretrain.py`, `src/degrade.py` | pretraining without labels on training and test photographs: which of two copies is more degraded |
 | `src/predict.py` | one or more checkpoints in, a submission out |
 | `src/tracking.py` | the Weights & Biases logging of `train.py` |
 | `scripts/sanity.py` | the checks before training (lab 4) |

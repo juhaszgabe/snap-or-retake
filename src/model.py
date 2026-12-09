@@ -180,6 +180,23 @@ def build_model(cfg: dict, prior: float = 0.5, pretrained: bool = True) -> nn.Mo
                          drop_path=m.get("drop_path"))
 
 
+def init_backbone(model: nn.Module, path: str | Path) -> int:
+    """The trunk and tail of `model` set from a checkpoint (src/pretrain.py writes one); the head is kept.
+
+    The config's `model.init_from`, read by src/train.py only: the trained
+    checkpoint then holds every weight, so prediction never needs this file.
+    The pretraining's head scored degradations, not usability; the head here
+    keeps its fresh start at the training mean. Raises if the networks differ.
+    """
+    ck = torch.load(path, map_location="cpu", weights_only=False)
+    sd = {k: v for k, v in ck["state_dict"].items() if not k.startswith("head.")}
+    missing, unexpected = model.load_state_dict(sd, strict=False)
+    missing = [k for k in missing if not k.startswith("head.")]
+    if missing or unexpected:
+        raise ValueError(f"{path} does not fit this network: missing {missing[:3]}, unexpected {unexpected[:3]}")
+    return len(sd)
+
+
 def load_checkpoint(path: str | Path) -> tuple[nn.Module, dict]:
     ck = torch.load(path, map_location="cpu", weights_only=False)
     cfg = ck["config"]

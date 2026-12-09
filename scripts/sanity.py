@@ -36,7 +36,7 @@ import torch
 from src.config import autocast, device, load_config, seed_everything
 from src.data import TARGET, make_dataset, photo_path, run_tag, train_table
 from src.loss import loss_fn, to_prediction
-from src.model import build_model
+from src.model import build_model, init_backbone
 
 
 def one_batch(cfg: dict, n: int) -> tuple[torch.Tensor, torch.Tensor, float]:
@@ -54,6 +54,8 @@ def one_batch(cfg: dict, n: int) -> tuple[torch.Tensor, torch.Tensor, float]:
 def fresh(cfg: dict, prior: float, x: torch.Tensor, dev: torch.device) -> torch.nn.Module:
     """A new network as train.py builds it: output bias at the training mean, input standardised."""
     model = build_model(cfg, prior=prior)
+    if cfg["model"].get("init_from"):               # as train.py: trunk and tail from the pretraining
+        init_backbone(model, cfg["model"]["init_from"])
     if hasattr(model, "in_mean"):                   # a pretrained network brings its own statistics
         model.in_mean.fill_(float(x.mean()))
         model.in_std.fill_(float(x.std()))
