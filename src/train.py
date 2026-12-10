@@ -41,7 +41,7 @@ from torch.utils.data import DataLoader
 
 from src import tracking
 from src.config import autocast, device, load_config, seed_everything
-from src.data import TARGET, assign_folds, make_dataset, run_tag, train_table, worker_init
+from src.data import TARGET, assign_folds, make_dataset, page_subset, run_tag, train_table, worker_init
 from src.evaluate import predict, rmse, tta_of
 from src.loss import loss_fn, to_prediction
 from src.model import build_model, init_backbone
@@ -77,7 +77,8 @@ def main() -> None:
     t = cfg["train"]
     # The run's name ends up in every file it writes; keep it unique if you
     # change something that is not in it (or pass another --out).
-    name = f"{cfg['model'].get('name', 'smallcnn')}_{run_tag(cfg)}_fold{a.fold}_seed{cfg['seed']}"
+    frac_tag = f"_pages{round(100 * cfg['data']['train_fraction'])}" if cfg["data"].get("train_fraction", 1) < 1 else ""
+    name = f"{cfg['model'].get('name', 'smallcnn')}_{run_tag(cfg)}{frac_tag}_fold{a.fold}_seed{cfg['seed']}"
     # Weights & Biases, before the seed is set: whatever the logging does, it
     # cannot change a random number the training draws. The --out folder is
     # the group, so the four fold runs of one experiment sit together.
@@ -96,6 +97,13 @@ def main() -> None:
     else:
         k = int(a.fold)
         tr, va = df[df["fold"] != k], df[df["fold"] == k]
+    # `data.train_fraction` (plan E1, label efficiency): only that fraction of the training
+    # pages, drawn within each family by the seed; the validation fold stays whole.
+    frac = float(cfg["data"].get("train_fraction", 1.0))
+    if frac < 1:
+        n_pages = tr["page_id"].nunique()
+        tr = page_subset(tr, frac, cfg["seed"])
+        print(f"train_fraction {frac}: {tr['page_id'].nunique()} of {n_pages} training pages")
     print(f"{name}: {len(tr)} training photographs, {len(va)} validation")
 
     # --- 3. Data loaders. They read the 1024 px copies written by prepare.py

@@ -46,6 +46,31 @@ def assign_folds(df: pd.DataFrame, column: str, n_folds: int) -> np.ndarray:
     return df[column].map(fold_of).to_numpy()
 
 
+def page_subset(df: pd.DataFrame, fraction: float, seed: int) -> pd.DataFrame:
+    """The rows of a `fraction` of the pages in `df`, every photograph of a chosen page kept.
+
+    The config's `data.train_fraction` (src/train.py), for the label-efficiency
+    runs of plan E1: fewer labelled pages, not fewer photographs of each page,
+    since the pages are what is scarce. Drawn within each `family`, at least
+    one page per family, so that a small fraction still has every kind of page.
+    The draw depends only on the pages and `seed`, not on the config's network,
+    so two configs with the same seed and fraction train on the same pages; and
+    each family's pages are shuffled once and the first ones kept, so a smaller
+    fraction's pages are always among a larger one's (25 % inside 50 %).
+    """
+    if not 0 < fraction <= 1:
+        raise ValueError(f"train_fraction must be in (0, 1], got {fraction}")
+    if fraction == 1:
+        return df
+    rng = np.random.default_rng(seed)
+    pages = df[["page_id", "family"]].drop_duplicates().sort_values(["family", "page_id"])
+    keep = []
+    for _, g in pages.groupby("family", sort=True):
+        n = max(1, round(fraction * len(g)))
+        keep += rng.permutation(g["page_id"].to_numpy())[:n].tolist()
+    return df[df["page_id"].isin(keep)]
+
+
 # ------------------------------------------------------------------ images
 
 def cache_path(cfg: dict, split: str, image_id: str) -> Path:

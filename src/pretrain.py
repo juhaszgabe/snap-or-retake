@@ -18,6 +18,9 @@ No label is read for training. At the end, as a check of whether the pretext
 learned anything about readability, the network scores every original
 training photograph, and the rank correlation of the scores with the labels
 is printed (by fold and within pages); that is the go / no-go before any fine-tuning.
+With `pretrain.check_every` (or --check-every) the same check also runs before
+the first epoch and after every that many epochs, and goes into the log: the
+curve of plan E1.
 
 The checkpoint holds the whole network (trunk, tail, head). Training on the
 labels starts from its trunk and tail (the config's `model.init_from`,
@@ -116,13 +119,16 @@ def readability_check(model, cfg: dict, p: dict, amp: bool, limit: int | None = 
     if limit:                                       # a short test: photographs spread over the table
         df = df.iloc[np.linspace(0, len(df) - 1, limit).astype(int)].reset_index(drop=True)
     ds = Photos([cache_path(cfg, "train", i) for i in df["image_id"]], size=cfg["data"]["image_size"])
-    dl = DataLoader(ds, batch_size=p["batch_size"] * 2, num_workers=p["num_workers"])
+    # A generator of its own: the loader's worker seed is drawn from it, not from torch's global
+    # stream, so a check between epochs does not change the random numbers the training draws next.
+    dl = DataLoader(ds, batch_size=p["batch_size"] * 2, num_workers=p["num_workers"],
+                    generator=torch.Generator().manual_seed(0))
     df["score"] = predict(model, dl, amp, 1)        # the sigmoid of the score: the same order
     def rho(d: pd.DataFrame) -> float:
         return float(d["score"].rank().corr(d[TARGET].rank()))
     out = {"spearman": rho(df)}
     out.update({f"spearman_fold{k}": rho(g) for k, g in df.groupby("fold")})
-    out["spearman_within_page"] = float(np.nanmean([rho(g) for _, g in df.groupby("page_id")]))
+    out["spearman_within_page"] = float(np.nanmean([rho(g) for _, g in df.groupby("page_id") if len(g) > 2]))
     return out, df[["image_id", TARGET, "fold", "page_id", "score"]]
 
 
@@ -132,11 +138,14 @@ def main() -> None:
     ap.add_argument("--out", default="models/pretrain_rank_768")
     ap.add_argument("--epochs", type=int, default=None, help="overrides pretrain.epochs (a short test)")
     ap.add_argument("--limit", type=int, default=None, help="only this many photographs (a short test)")
+    ap.add_argument("--check-every", type=int, default=None,
+                    help="overrides pretrain.check_every: the readability check every this many epochs (0: only at the end)")
     a = ap.parse_args()
 
     cfg = load_config(a.config)
     p = cfg["pretrain"]
     epochs = a.epochs or p["epochs"]
+    check_every = p.get("check_every", 0) if a.check_every is None else a.check_every
     name = f"{cfg['model'].get('name', 'smallcnn')}_{size_tag(cfg['data']['image_size'])}_rank"
     tracking.start({**cfg, "out": a.out}, name, group=Path(a.out).name, job_type="pretrain")
     seed_everything(cfg["seed"])
@@ -166,7 +175,22 @@ def main() -> None:
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, total, p["warmup"]))
     amp = p.get("amp", True)
 
+    # `check_every` (plan E1): the readability check during the pretraining too, so the log has a
+    # curve of how the score learned without labels comes to order the photographs as the labels
+    # do. Epoch 0 is the ImageNet network with its fresh head (a random direction in its
+    # features), the point the curve starts from. The labels are read for the check only.
+    def check_row(epoch: int) -> dict:
+        start = time.time()
+        check, _ = readability_check(model, cfg, p, amp, a.limit)
+        print(f"  check after epoch {epoch}: Spearman {check['spearman']:.3f}, within a page "
+              f"{check['spearman_within_page']:.3f} ({round(time.time() - start)} s)", flush=True)
+        return {"spearman": check["spearman"], "spearman_within_page": check["spearman_within_page"]}
+
     log = []
+    if check_every:
+        row = {"epoch": 0, **check_row(0)}
+        log.append(row)
+        tracking.log(row)
     for epoch in range(1, epochs + 1):
         model.train()
         start, losses, right, by_kind = time.time(), [], [], {k: [] for k in KINDS}
@@ -189,6 +213,8 @@ def main() -> None:
         row = {"epoch": epoch, "rank_loss": float(np.mean(losses)), "pairs_right": acc,
                **{f"right_{k}": float(np.mean(v)) for k, v in by_kind.items() if v},
                "seconds": round(time.time() - start)}
+        if check_every and (epoch % check_every == 0 or epoch == epochs):
+            row.update(check_row(epoch))
         log.append(row)
         tracking.log({**row, "lr": sched.get_last_lr()[0]})
         print("  " + "  ".join(f"{k} {v:.4f}" if isinstance(v, float) else f"{k} {v}" for k, v in row.items()), flush=True)

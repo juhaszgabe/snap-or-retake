@@ -41,6 +41,7 @@ pretrain:
     p: 0.8
   amp: true                      # bfloat16 on a GPU that supports it
   num_workers: 4
+  check_every: 1                 # plan E1: the readability check before the first epoch and after each (about 1-2 min on the L4 each); 0: only at the end
 
 wandb:
   project: snap-or-retake

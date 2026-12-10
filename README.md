@@ -209,7 +209,7 @@ a result: the run starts before the seed is set.
 |---|---|
 | `configs/reference.yaml` | data paths, image size, the network's widths, the training schedule |
 | `src/config.py` | reads the config; the seed, the device, mixed precision |
-| `src/data.py` | the tables, the folds, the resize, the letterbox, the crops (`data.crops`), the augmentation: everything that touches pixels |
+| `src/data.py` | the tables, the folds, a share of the training pages (`data.train_fraction`), the resize, the letterbox, the crops (`data.crops`), the augmentation: everything that touches pixels |
 | `src/model.py` | the network, loading it back from a checkpoint, and starting it from a pretraining (`model.init_from`) |
 | `src/loss.py` | the loss, and how the network's output becomes a prediction: change the two together |
 | `src/optim.py` | the parameter groups and the learning-rate schedule |
@@ -222,6 +222,8 @@ a result: the run starts before the seed is set.
 | `scripts/sanity.py` | the checks before training (lab 4) |
 | `scripts/check_submission.py` | checks a submission file before you upload it |
 | `scripts/check_env.py` | checks the container, as in lab 3 |
+| `scripts/handmade_quality.py` | classic sharpness and contrast measures against the label: the baseline for the pretraining's score |
+| `scripts/e1_report.py` | the pretraining's results in one table and three figures (curves per epoch, linear probe, label efficiency) |
 | `EXPERIMENTS.md` | the template of your experiment log |
 | `Dockerfile`, `docker-compose*.yml`, `requirements.txt` | lab 3's environment, unchanged |
 
