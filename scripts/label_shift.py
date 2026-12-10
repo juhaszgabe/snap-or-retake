@@ -4,6 +4,7 @@
     python scripts/label_shift.py models/ensemble_x5_bce --test-predictions models/pseudo_x5
     python scripts/label_shift.py models/ensemble_x5_bce --test-predictions models/pseudo_x5 \
         --submission submissions/ens5_bce_all.csv
+    python scripts/label_shift.py models/convnext_tiny_768_aug_pl --weights-from models/pseudo_x5/label_shift.json
     python scripts/label_shift.py models/ensemble_x5_bce            # the README's constant instead (see below)
 
 Why. The test labels are distributed otherwise than the training ones: more
@@ -156,6 +157,9 @@ def main() -> int:
     ap.add_argument("folder", help="a model or ensemble folder with four *_val.csv files")
     ap.add_argument("--test-predictions", default=None,
                     help="scripts/pseudo_labels.py's folder: the fold models' test predictions (BBSE)")
+    ap.add_argument("--weights-from", default=None,
+                    help="a label_shift.json: its band weights instead of a new estimate, so that every model is "
+                         "scored on the same test-like weights (estimate them once, from the teacher)")
     ap.add_argument("--submission", default=None, help="a submission CSV to recalibrate with the map fitted on all folds")
     ap.add_argument("--out", default=None, help="where label_shift.json goes (default: the folder)")
     ap.add_argument("--bootstrap", type=int, default=200)
@@ -170,7 +174,16 @@ def main() -> int:
     const = np.full(len(y), a.centre)
     pi_train = np.bincount(band(y), minlength=len(BANDS)) / len(y)
     meta = {"from": str(a.folder), "band_edges": EDGES, "bands": BANDS, "pi_train": pi_train.tolist()}
-    if a.test_predictions:
+    if a.weights_from:
+        js = json.loads(Path(a.weights_from).read_text(encoding="utf-8"))
+        if js.get("band_edges") != EDGES:
+            sys.exit(f"{a.weights_from} has other bands ({js.get('band_edges')}) than this script ({EDGES})")
+        bw = np.asarray(js["band_weights"])
+        w = bw[band(y)]
+        print(f"band weights from {a.weights_from}: " + ", ".join(f"{b} {v:.2f}" for b, v in zip(BANDS, bw, strict=True)))
+        meta.update({"method": "weights_from", "weights_from": str(a.weights_from), "band_weights": bw.tolist()})
+        how = f"band weights from {a.weights_from}"
+    elif a.test_predictions:
         tp = test_predictions(Path(a.test_predictions))
         q_pred = tp["usability"].to_numpy()          # four folds' ensembles, each test photograph four times
         pi = bbse(y, p, q_pred, a.ridge)
