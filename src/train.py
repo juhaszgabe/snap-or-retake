@@ -41,9 +41,10 @@ from torch.utils.data import DataLoader
 
 from src import tracking
 from src.config import autocast, device, load_config, seed_everything
-from src.data import TARGET, assign_folds, make_dataset, page_subset, run_tag, train_table, worker_init
+from src.data import (TARGET, Weighted, assign_folds, make_dataset, page_subset, pseudo_table, run_tag,
+                      train_table, worker_init)
 from src.evaluate import predict, rmse, tta_of
-from src.loss import loss_fn, to_prediction
+from src.loss import label_weights, loss_fn, to_prediction
 from src.model import build_model, init_backbone
 from src.optim import lr_at, param_groups
 
@@ -66,6 +67,9 @@ def main() -> None:
     ap.add_argument("--config", default=None)
     ap.add_argument("--seed", type=int, default=None, help="overrides the config's seed")
     ap.add_argument("--out", default="models/reference")
+    ap.add_argument("--t4", action="store_true",
+                    help="for a 16 GB GPU without bfloat16 (Colab's T4): float16 with loss scaling, and the "
+                         "batch in 2 micro-batches; the same training otherwise")
     a = ap.parse_args()
 
     # --- 1. Config and seed. Every number that changes the result comes from
@@ -75,6 +79,9 @@ def main() -> None:
     if a.seed is not None:
         cfg["seed"] = a.seed
     t = cfg["train"]
+    if a.t4:                                        # not part of the experiment: how it runs, not what it learns
+        t["micro_batches"] = max(2, t.get("micro_batches", 1))
+        t["fp16"] = True
     # The run's name ends up in every file it writes; keep it unique if you
     # change something that is not in it (or pass another --out).
     frac_tag = f"_pages{round(100 * cfg['data']['train_fraction'])}" if cfg["data"].get("train_fraction", 1) < 1 else ""
@@ -106,6 +113,26 @@ def main() -> None:
         print(f"train_fraction {frac}: {tr['page_id'].nunique()} of {n_pages} training pages")
     print(f"{name}: {len(tr)} training photographs, {len(va)} validation")
 
+    # Loss weights, one per training row (None: all equal, the loader as before).
+    # `train.label_weights` (src/loss.py): the labelled photographs weighted towards
+    # the test's label distribution. `data.pseudo` (plan P5-1): the test photographs
+    # appended with their teacher's prediction as the target and a lower weight;
+    # they come from the test set already, so no label weight applies to them.
+    weights, splits = None, ["train"] * len(tr)
+    if t.get("label_weights"):
+        weights, desc = label_weights(tr[TARGET].to_numpy(), t["label_weights"])
+        print(f"label_weights: {desc}")
+    if cfg["data"].get("pseudo"):
+        ps = pseudo_table(cfg, a.fold)
+        weights = np.concatenate([np.ones(len(tr)) if weights is None else weights, ps["weight"].to_numpy()])
+        splits += ["test"] * len(ps)
+        print(f"pseudo-labels: {len(ps)} test photographs from {cfg['data']['pseudo']['dir']}, "
+              f"targets mean {ps[TARGET].mean():.3f}, weights {ps['weight'].min():.2f}-{ps['weight'].max():.2f} "
+              f"(sum {ps['weight'].sum():.0f} against {len(tr)} training photographs)")
+        rows = pd.concat([tr[["image_id", TARGET]], ps[["image_id", TARGET]]], ignore_index=True)
+    else:
+        rows = tr
+
     # --- 3. Data loaders. They read the 1024 px copies written by prepare.py
     # (run it first) and letterbox them to image_size (a grey square, or a
     # [height, width] rectangle with landscape photographs turned). Only the
@@ -113,15 +140,17 @@ def main() -> None:
     # batch, so that every step's gradient is averaged over the same number of
     # photographs. The generator seeds the shuffling, worker_init the
     # augmentation in each worker process.
-    def loader(rows, augment):
+    def loader(rows, augment, split="train", w=None):
         # whole letterboxed photographs, or bags of full-resolution crops with data.crops
-        ds = make_dataset(cfg, "train", rows["image_id"], rows[TARGET], augment=augment)
+        ds = make_dataset(cfg, split, rows["image_id"], rows[TARGET], augment=augment)
+        if w is not None:
+            ds = Weighted(ds, w)
         g = torch.Generator().manual_seed(cfg["seed"])
         return DataLoader(ds, batch_size=t["batch_size"], shuffle=augment, drop_last=augment,
                           num_workers=t["num_workers"], pin_memory=True, generator=g,
                           worker_init_fn=worker_init, persistent_workers=t["num_workers"] > 0)
 
-    train_dl = loader(tr, augment=True)
+    train_dl = loader(rows, augment=True, split=splits, w=weights)
     val_dl = loader(va, augment=False) if len(va) else None
 
     # --- 4. The network. `prior` sets the output bias so that the untrained
@@ -150,6 +179,13 @@ def main() -> None:
     total = t["epochs"] * len(train_dl)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: lr_at(s, total, t["warmup"]))
     kind = t.get("loss", "mse")                     # mse | bce (src/loss.py)
+    # --t4: float16 autocast where the GPU has no bfloat16, with a gradient scaler
+    # (float16 underflows small gradients without one). Disabled, the scaler
+    # passes everything through unchanged: the same steps as without it.
+    fp16 = bool(t.get("fp16")) and dev.type == "cuda" and not torch.cuda.is_bf16_supported() and t["amp"]
+    scaler = torch.amp.GradScaler("cuda", enabled=fp16)
+    if fp16:
+        print("float16 with loss scaling (no bfloat16 on this GPU)")
 
     # `ema` (a decay such as 0.995) keeps an exponential moving average of the
     # weights, updated after every optimiser step: with 0.995 it averages
@@ -173,25 +209,30 @@ def main() -> None:
     for epoch in range(1, t["epochs"] + 1):
         model.train()                               # BatchNorm uses batch statistics
         start, losses = time.time(), []
-        for x, y in train_dl:
-            x, y = x.to(dev, non_blocking=True), y.to(dev, non_blocking=True)
+        for batch in train_dl:
+            x, y = batch[0].to(dev, non_blocking=True), batch[1].to(dev, non_blocking=True)
+            w = batch[2].to(dev, non_blocking=True) if len(batch) == 3 else None
             opt.zero_grad(set_to_none=True)
             loss = 0.0                              # the batch's MSE, whatever the training loss
-            for xs, ys in zip(x.chunk(parts), y.chunk(parts), strict=True):
+            ws = w.chunk(parts) if w is not None else [None] * parts
+            for xs, ys, wt in zip(x.chunk(parts), y.chunk(parts), ws, strict=True):
                 # The forward pass in bfloat16 where the GPU supports it (faster,
                 # half the memory); the loss in full precision.
-                with autocast(dev, t["amp"]):
+                with autocast(dev, t["amp"], fp16=fp16):
                     logit = model(xs)
                 # The loss of the config (src/loss.py) on the logit: MSE on its
-                # sigmoid, the square of the metric, or cross-entropy against the soft label.
+                # sigmoid, the square of the metric, or cross-entropy against the soft label;
+                # each photograph's loss times its weight, when there are weights.
                 share = len(xs) / len(x)
-                (loss_fn(logit, ys, kind) * share).backward()
+                scaler.scale(loss_fn(logit, ys, kind, wt) * share).backward()
                 with torch.no_grad():
                     loss += float(((to_prediction(logit) - ys) ** 2).mean()) * share
             # Clipping the gradient norm at 1 stops a single bad batch from
             # making a huge step; in a normal step it does nothing.
+            scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step()
+            scaler.step(opt)
+            scaler.update()
             sched.step()
             if ema is not None:
                 ema.update_parameters(model)

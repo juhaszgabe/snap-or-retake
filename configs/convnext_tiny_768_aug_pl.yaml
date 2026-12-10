@@ -1,0 +1,59 @@
+# Plan P5-1, pseudo-labelling (noisy student): step 8's 768 px model (configs/convnext_tiny_768_aug.yaml) trained
+# on the training photographs and on the 1628 test photographs, whose targets are step 22's five-model ensemble's
+# predictions (soft labels) at half the weight, less where the five disagree. The course allows pseudo-labelling
+# the unlabelled test images. The fold k run learns from the fold k models' predictions (models that never saw
+# fold k), so its validation score stays honest; the all-data run from the all-data models'. The training set
+# nearly doubles, so each epoch takes about twice as long. The folder below must hold scripts/pseudo_labels.py's
+# files (on Colab: a link to the Drive folder).
+#   python scripts/pseudo_labels.py <step 22's five model folders> --out models/pseudo_x5
+#   bash /content/run_folds.sh convnext_tiny_768_aug_pl
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # as in step 5
+  pseudo:                        # the change of this config (plan P5-1): the test photographs as extra training photographs
+    dir: models/pseudo_x5        # scripts/pseudo_labels.py: pseudo_fold<k>.csv from step 22's fold k models, pseudo_foldall.csv
+    weight: 0.5                  # a test photograph's loss weight, relative to a training photograph's
+    confidence: true             # also times min(1, median sd / sd): less where the five teachers disagree
+    map: null                    # or models/pseudo_x5/label_shift.json: the teacher's predictions recalibrated first (P5-2)
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: convnext_tiny            # as in step 5
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the stride-32 stages and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  micro_batches: 1               # the batch goes through the network in this many pieces: the same step in less memory (2 on Kaggle's T4)
+  lr: 3.0e-4                     # as in step 5
+  backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
+  weight_decay: 0.01             # as in step 5
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # mirror and shift, as before
+  aug:                           # the change of this config: global, gentle, never blur or noise (src/data.py, jitter)
+    gamma: [0.8, 1.6]            # pixel values to a power from this range: mostly darker mid-tones, as on the test set
+    contrast: [0.9, 1.5]         # the spread around the page's mean times a factor from this range: mostly more contrast
+    light: 0.35                  # a brightness ramp across the page, up to +-35 % at its edges: a lamp or a window on one side
+    # with these, the training photographs' pixel sd, light sd, 5th percentile and mean match the test
+    # photographs' at the median and the 90th percentile (train 40 / 35 / 60 / 151, test 53 / 46 / 41 / 141,
+    # augmented train 50 / 44 / 38 / 140); a gentler setting (gamma 0.75-1.35, contrast 0.8-1.25, light 0.2) barely moved them
+    p: 0.8                       # each of the three is applied with this probability
+    scale: null                  # off; [0.85, 1.0] would shrink the page by up to 15 % (another distance from the page)
+  amp: true                      # bfloat16 on a GPU that supports it; false on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
+
+predict:
+  tta: true                      # flip TTA, as in step 5

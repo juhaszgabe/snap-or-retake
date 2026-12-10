@@ -1,0 +1,54 @@
+# Label shift: step 8's 768 px model (configs/convnext_tiny_768_aug.yaml) with every photograph's loss
+# weighted by exp(lam (label - 0.748)^2), lam fitted on the run's training labels so that they are as spread
+# out as the test's (the README's constant: 0.230 on the folds, 0.280 public). The badly degraded pages, which
+# the test has more of and the ensemble predicts about 0.10 too high, count more. Judge it by the test-like
+# out-of-fold score (scripts/label_shift.py), not the plain one: on the folds' own spread it should lose a little.
+#   bash /content/run_folds.sh convnext_tiny_768_aug_lw
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # as in step 5
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: convnext_tiny            # as in step 5
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the stride-32 stages and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  micro_batches: 1               # the batch goes through the network in this many pieces: the same step in less memory (2 on Kaggle's T4)
+  lr: 3.0e-4                     # as in step 5
+  backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
+  weight_decay: 0.01             # as in step 5
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # mirror and shift, as before
+  aug:                           # the change of this config: global, gentle, never blur or noise (src/data.py, jitter)
+    gamma: [0.8, 1.6]            # pixel values to a power from this range: mostly darker mid-tones, as on the test set
+    contrast: [0.9, 1.5]         # the spread around the page's mean times a factor from this range: mostly more contrast
+    light: 0.35                  # a brightness ramp across the page, up to +-35 % at its edges: a lamp or a window on one side
+    # with these, the training photographs' pixel sd, light sd, 5th percentile and mean match the test
+    # photographs' at the median and the 90th percentile (train 40 / 35 / 60 / 151, test 53 / 46 / 41 / 141,
+    # augmented train 50 / 44 / 38 / 140); a gentler setting (gamma 0.75-1.35, contrast 0.8-1.25, light 0.2) barely moved them
+    p: 0.8                       # each of the three is applied with this probability
+    scale: null                  # off; [0.85, 1.0] would shrink the page by up to 15 % (another distance from the page)
+  label_weights:                 # the change of this config: each photograph's loss weighted towards the test's label spread (src/loss.py)
+    centre: 0.748                # the training mean: the README's constant
+    target_rmse: 0.280           # that constant's public RMSE (0.230 on the folds): the test's labels are more spread out
+  amp: true                      # bfloat16 on a GPU that supports it; false on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
+
+predict:
+  tta: true                      # flip TTA, as in step 5

@@ -215,7 +215,7 @@ a result: the run starts before the seed is set.
 | `src/optim.py` | the parameter groups and the learning-rate schedule |
 | `src/evaluate.py` | predictions for a set of photographs, with 1, 2 or 4 views (`predict.tta`), and the RMSE |
 | `src/prepare.py` | resizes every photograph once to 1024 px on the long side |
-| `src/train.py` | one training run, on three folds or on all of them: puts the pieces above together |
+| `src/train.py` | one training run, on three folds or on all of them: puts the pieces above together; with loss weights (`train.label_weights`), pseudo-labelled test photographs (`data.pseudo`), and `--t4` for a 16 GB GPU without bfloat16 (float16, 2 micro-batches) |
 | `src/pretrain.py`, `src/degrade.py` | pretraining without labels on training and test photographs: which of two copies is more degraded |
 | `src/predict.py` | one or more checkpoints in, a submission out |
 | `src/tracking.py` | the Weights & Biases logging of `train.py` |
@@ -224,6 +224,8 @@ a result: the run starts before the seed is set.
 | `scripts/check_env.py` | checks the container, as in lab 3 |
 | `scripts/handmade_quality.py` | classic sharpness and contrast measures against the label: the baseline for the pretraining's score |
 | `scripts/e1_report.py` | the pretraining's results in one table and three figures (curves per epoch, linear probe, label efficiency) |
+| `scripts/pseudo_labels.py` | the teacher ensemble's predictions for the test photographs, fold by fold: pseudo-labels, and the input of the label-shift estimate |
+| `scripts/label_shift.py` | the test's label distribution estimated from those predictions (BBSE), a test-like out-of-fold score, and a recalibration |
 | `EXPERIMENTS.md` | the template of your experiment log |
 | `Dockerfile`, `docker-compose*.yml`, `requirements.txt` | lab 3's environment, unchanged |
 

@@ -46,7 +46,8 @@ def predict(model: nn.Module, loader, amp: bool = True, tta: int | bool = 1) -> 
     out = []
     for x, _ in loader:
         x = x.to(dev, non_blocking=True)
-        with autocast(dev, amp):
+        # bfloat16 where the GPU has it; on one without (the T4) float16, safe here as no gradient flows
+        with autocast(dev, amp, fp16=True):
             p = sum(to_prediction(model(x.flip(d) if d else x)) for d in VIEWS[n]) / n
         out.append(p.cpu())
     return torch.cat(out).numpy()

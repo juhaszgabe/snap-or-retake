@@ -390,15 +390,18 @@ def run_tag(cfg: dict) -> str:
     return f"crops{canvas(size)[0]}" if crops_of(cfg) else size_tag(size)
 
 
-def make_dataset(cfg: dict, split: str, ids, targets=None, augment: bool = False) -> Dataset:
+def make_dataset(cfg: dict, split, ids, targets=None, augment: bool = False) -> Dataset:
     """The photographs `ids` of `split` as the config's network sees them: letterboxed, or as bags of crops.
 
     `augment` only for the training loader. Every script builds its data here,
     so training, validation, rescoring and prediction cannot prepare an image
-    in two different ways.
+    in two different ways. `split` is "train" or "test", or one of them per
+    photograph (training with pseudo-labelled test photographs, plan P5-1).
     """
     d, t = cfg["data"], cfg["train"]
-    paths = [photo_path(cfg, split, i) for i in ids]
+    ids = list(ids)
+    splits = [split] * len(ids) if isinstance(split, str) else list(split)
+    paths = [photo_path(cfg, s, i) for s, i in zip(splits, ids, strict=True)]
     if crops_of(cfg):
         return Crops(paths, targets, crop=canvas(d["image_size"])[0], crops=crops_of(cfg),
                      augment=augment, aug=t.get("aug"))
@@ -407,6 +410,50 @@ def make_dataset(cfg: dict, split: str, ids, targets=None, augment: bool = False
         return Photos(paths, targets, size=d["image_size"], augment=True, max_shift=t["max_shift"], aug=t.get("aug"),
                       upright=upright, rot180=t.get("rot180", False))
     return Photos(paths, targets, size=d["image_size"], upright=upright)
+
+
+class Weighted(Dataset):
+    """A dataset's (x, y) with a weight per item appended: (x, y, w). The loss weights of src/train.py."""
+
+    def __init__(self, ds: Dataset, weights):
+        self.ds, self.w = ds, torch.as_tensor(np.asarray(weights, dtype=np.float32))
+        if len(self.w) != len(ds):
+            raise ValueError(f"{len(self.w)} weights for {len(ds)} items")
+
+    def __len__(self) -> int:
+        return len(self.ds)
+
+    def __getitem__(self, i: int):
+        x, y = self.ds[i]
+        return x, y, self.w[i]
+
+
+def pseudo_table(cfg: dict, fold) -> pd.DataFrame:
+    """The pseudo-labelled test photographs for a run (plan P5-1): image_id, the target, the weight.
+
+    The config's `data.pseudo`:
+      dir         the folder scripts/pseudo_labels.py wrote: pseudo_fold<k>.csv per fold, pseudo_foldall.csv
+      weight      the loss weight of a test photograph, relative to a training photograph (0.5)
+      confidence  true: also times min(1, median sd / sd), sd the spread of the teacher's members on
+                  that photograph, so that photographs the members disagree on count less
+      map         optional: label_shift.json of scripts/label_shift.py; its linear map for this fold
+                  (fitted without the fold) is applied to the targets first, clipped to [0, 1]
+    The fold k run reads pseudo_fold<k>.csv, made by models that never saw fold k: no validation
+    label reaches the run through its teacher. The `all` run reads pseudo_foldall.csv.
+    """
+    p = cfg["data"]["pseudo"]
+    df = pd.read_csv(Path(p["dir"]) / f"pseudo_fold{fold}.csv")
+    y = df["usability"].to_numpy(dtype=np.float64)
+    if p.get("map"):
+        import json
+        maps = json.loads(Path(p["map"]).read_text(encoding="utf-8"))["maps"]
+        a, b = maps[str(fold)]
+        y = np.clip(a + b * y, 0, 1)
+    w = np.full(len(df), float(p.get("weight", 0.5)))
+    if p.get("confidence", True) and "sd" in df and np.median(df["sd"]) > 0:   # one teacher (sd 0): no factor
+        sd = df["sd"].to_numpy(dtype=np.float64)
+        w *= np.minimum(1.0, np.median(sd) / np.maximum(sd, 1e-6))
+    return pd.DataFrame({"image_id": df["image_id"], TARGET: y, "weight": w})
 
 
 def worker_init(worker_id: int) -> None:
