@@ -18,11 +18,18 @@ better than the baseline, the search found nothing that carries over.
 
 The models of a combination need a checkpoint trained on all photographs
 (*_foldall_*.pt in the folder) to be submitted; the list says which have one.
+
+--weights-from label_shift.json (scripts/label_shift.py) adds the test-like
+score next to the plain one: each photograph weighted by its label band's
+pi_test / pi_train. The search still chooses by the plain score.
+--save writes the baseline, the best combination of each size, the overall
+best and the nested choices (model names and scores) to a JSON file.
 """
 from __future__ import annotations
 
 import argparse
 import itertools
+import json
 import sys
 from pathlib import Path
 
@@ -79,6 +86,8 @@ def main() -> int:
     ap.add_argument("--baseline", help="comma-separated folder names of the ensemble to compare with")
     ap.add_argument("--top", type=int, default=15, help="how many of the best combinations to list")
     ap.add_argument("--folds", type=int, default=4)
+    ap.add_argument("--weights-from", default=None, help="label_shift.json: also the test-like score (band weights)")
+    ap.add_argument("--save", default=None, help="a JSON file for the results (names and scores)")
     a = ap.parse_args()
 
     folders = [Path(d) for d in a.model_dirs]
@@ -94,6 +103,24 @@ def main() -> int:
 
     def fold_line(p: np.ndarray) -> str:
         return " / ".join(f"{rmse(p[fold == k], y[fold == k]):.4f}" for k in range(a.folds))
+
+    tw = None                                       # test-like weights per photograph, summing to 1
+    if a.weights_from:
+        ls = json.loads(Path(a.weights_from).read_text(encoding="utf-8"))
+        edges, bw = np.asarray(ls["band_edges"]), np.asarray(ls["band_weights"])
+        tw = bw[np.clip(np.searchsorted(edges, y, side="right") - 1, 0, len(bw) - 1)]
+        tw = tw / tw.sum()
+
+    def tl_value(p: np.ndarray) -> float | None:
+        return float(np.sqrt(np.sum(tw * (p - y) ** 2))) if tw is not None else None
+
+    def tl(p: np.ndarray) -> str:
+        return f"  test-like {tl_value(p):.4f}" if tw is not None else ""
+
+    def entry(c, p: np.ndarray) -> dict:
+        return {"models": [names[j] for j in c], "oof": rmse(p, y), "test_like": tl_value(p)}
+
+    saved: dict = {"models": names}
 
     print(f"{len(names)} models, {len(y)} photographs (eval_ok)\n")
     print(f"{'model':<{w}}  {'out-of-fold':>11}  folds                              all-data checkpoint")
@@ -116,17 +143,21 @@ def main() -> int:
             sys.exit(f"--baseline: {missing} not among the models")
         base = tuple(sorted(names.index(n) for n in want))
         bp = P[:, list(base)].mean(axis=1)
-        print(f"\nbaseline ({len(base)} models): {rmse(bp, y):.4f}   folds {fold_line(bp)}")
+        print(f"\nbaseline ({len(base)} models): {rmse(bp, y):.4f}   folds {fold_line(bp)}{tl(bp)}")
+        saved["baseline"] = entry(base, bp)
 
     print(f"\nthe {a.top} best of {len(combos)} combinations (all folds; flattered by the search):")
     for i in np.argsort(score)[:a.top]:
-        print(f"  {score[i]:.4f}  {fold_line(preds[i])}  {label(combos[i])}"
+        print(f"  {score[i]:.4f}  {fold_line(preds[i])}{tl(preds[i])}  {label(combos[i])}"
               + ("" if all(has_all[names[j]] for j in combos[i]) else "   [needs all-data runs]"))
     print("\nthe best of each size:")
     for r in range(1, min(a.max_size, len(names)) + 1):
         idx = [i for i, c in enumerate(combos) if len(c) == r]
         i = idx[int(np.argmin(score[idx]))]
-        print(f"  {r}: {score[i]:.4f}  {label(combos[i])}")
+        print(f"  {r}: {score[i]:.4f}{tl(preds[i])}  {label(combos[i])}")
+        saved.setdefault("best_by_size", []).append(entry(combos[i], preds[i]))
+    i = int(np.argmin(score))
+    saved["best"] = entry(combos[i], preds[i])
 
     # nested: each fold's combination chosen on the other folds only
     print("\nnested (chosen on the other three folds, scored on the fold left out):")
@@ -136,8 +167,14 @@ def main() -> int:
         i = int(np.argmin(sq[:, ~out].mean(axis=1)))
         nested[out] = preds[i, out]
         print(f"  fold {k}: {rmse(preds[i, out], y[out]):.4f}  {label(combos[i])}")
-    print(f"  out-of-fold {rmse(nested, y):.4f}   folds {fold_line(nested)}"
+        saved.setdefault("nested_choices", []).append([names[j] for j in combos[i]])
+    print(f"  out-of-fold {rmse(nested, y):.4f}   folds {fold_line(nested)}{tl(nested)}"
           + (f"   (baseline {rmse(bp, y):.4f})" if base else ""))
+    saved["nested"] = {"oof": rmse(nested, y), "test_like": tl_value(nested)}
+    if a.save:
+        Path(a.save).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.save).write_text(json.dumps(saved, indent=2), encoding="utf-8")
+        print(f"-> {a.save}")
     return 0
 
 
