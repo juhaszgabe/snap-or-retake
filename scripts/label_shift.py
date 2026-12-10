@@ -199,8 +199,10 @@ def main() -> int:
         # the constant's RMSE this distribution implies on the test (a check against the README's 0.280)
         msq = np.array([np.mean((y[band(y) == j] - a.centre) ** 2) if (band(y) == j).any() else 0 for j in range(len(BANDS))])
         implied = float(np.sqrt(np.sum(pi * msq)))
+        cond = np.linalg.cond(confusion(y, p))
         print(f"BBSE (ridge {a.ridge}) from {len(q_pred)} test predictions of the fold models ({a.test_predictions}); "
-              f"confusion matrix condition number {np.linalg.cond(confusion(y, p)):.1f} (large: bands hard to tell apart):")
+              f"confusion matrix condition number {cond:.1f} "
+              f"({'large: bands hard to tell apart' if cond > 10 else 'small: the bands are told apart well'}):")
         print(pd.DataFrame({"train": pi_train, "test (BBSE)": pi, "5%": lo, "95%": hi, "weight": bw},
                            index=BANDS).to_string(float_format="{:.3f}".format))
         print(f"the constant {a.centre} would score {implied:.3f} on such labels (README, public: {CONST_PUBLIC}; "
