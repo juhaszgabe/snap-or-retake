@@ -1,3 +1,42 @@
+# Selected submission
+
+`submissions/shape_rot6_all.csv`, step 33 of [EXPERIMENTS.md](EXPERIMENTS.md): out-of-fold RMSE
+0.1106 (four `group_strict` folds, `eval_ok` photographs), public leaderboard 0.12171. Each test
+photograph is routed by its own orientation: landscape photographs are predicted by a ConvNeXt-tiny
+trained with random quarter turns (`configs/convnext_tiny_768_aug_lwb_rot90.yaml`, two seeds, 8-view
+TTA), portrait ones by step 30's six-model ensemble (flip TTA). Every model is trained on all 1841
+training photographs.
+
+**Checkpoints** (too large to commit, 932 MiB together): the private GitHub release
+[`checkpoints`](https://github.com/juhaszgabe/snap-or-retake/releases/tag/checkpoints) of this repository, eight files. Each file's name there is
+`<folder>__<file>`; it belongs at `models/<folder>/<file>`.
+
+| release file | goes to | size | SHA-256 |
+|---|---|---|---|
+| `convnext_tiny_768_aug_lwb__convnext_tiny_768_foldall_seed42.pt` | `models/convnext_tiny_768_aug_lwb/convnext_tiny_768_foldall_seed42.pt` | 106.2 MiB | `140e81658863233cceb1104dd2aebcb3ce8897696bb3cf6ecb1ba09abec740f5` |
+| `convnext_tiny_1024x768_aug__convnext_tiny_1024x768_foldall_seed42.pt` | `models/convnext_tiny_1024x768_aug/convnext_tiny_1024x768_foldall_seed42.pt` | 106.2 MiB | `4992808b43f040a8e66643d94340d0a13f2583102329725edfb3d7a975f544ae` |
+| `convnext_small_768__convnext_small_768_foldall_seed42.pt` | `models/convnext_small_768/convnext_small_768_foldall_seed42.pt` | 188.8 MiB | `8365c4042be3b4c9915c60f8fa9c88cc5b7af68a13263a8d5db02ad1b274df51` |
+| `convnext_tiny_in22k_768_aug__convnext_tiny_in22k_768_foldall_seed42.pt` | `models/convnext_tiny_in22k_768_aug/convnext_tiny_in22k_768_foldall_seed42.pt` | 106.2 MiB | `ca0904bfb64667ddf81fb4dd6dd5fb22c2ae9881fd3aff959228857197c29b06` |
+| `convnext_tiny_768_aug_bce__convnext_tiny_768_foldall_seed42.pt` | `models/convnext_tiny_768_aug_bce/convnext_tiny_768_foldall_seed42.pt` | 106.2 MiB | `360c2c10bb0350e858285295041b12fe9ce0bf22b1795d3fceb5f7d3928157d9` |
+| `convnext_tiny_768_aug_pl_lwb__convnext_tiny_768_foldall_seed42.pt` | `models/convnext_tiny_768_aug_pl_lwb/convnext_tiny_768_foldall_seed42.pt` | 106.2 MiB | `66b6dbf0a734d1741417ccb497e2d6947f11aedfc2f42394732f1eaaaa1244b2` |
+| `convnext_tiny_768_aug_lwb_rot90__convnext_tiny_768_foldall_seed42.pt` | `models/convnext_tiny_768_aug_lwb_rot90/convnext_tiny_768_foldall_seed42.pt` | 106.2 MiB | `e990e85d9ee8881cd0db49d554fe1becb200124c8424cbb60502d4901a902d7c` |
+| `convnext_tiny_768_aug_lwb_rot90__convnext_tiny_768_foldall_seed43.pt` | `models/convnext_tiny_768_aug_lwb_rot90/convnext_tiny_768_foldall_seed43.pt` | 106.2 MiB | `293c801cad5b9817ec585c2319770efc4748886e5c9a7dbfce0a4ac4f7a9bad0` |
+
+To reproduce it (with `data/raw/test` and `sample_submission.csv` in place, as below):
+
+```bash
+gh release download checkpoints --dir checkpoints        # or download the eight files from the release page
+for f in checkpoints/*.pt; do b=$(basename "$f"); mkdir -p "models/${b%%__*}"; mv "$f" "models/${b%%__*}/${b#*__}"; done
+sha256sum -c checkpoints.sha256                         # all eight: OK
+python -m src.prepare                                   # the resized copies of the test photographs
+python -m src.predict models/convnext_tiny_768_aug_lwb/*_foldall_*.pt models/convnext_tiny_1024x768_aug/*_foldall_*.pt models/convnext_small_768/*_foldall_*.pt models/convnext_tiny_in22k_768_aug/*_foldall_*.pt models/convnext_tiny_768_aug_bce/*_foldall_*.pt models/convnext_tiny_768_aug_pl_lwb/*_foldall_*.pt --tta --out submissions/ens6_lwb_pl_all.csv
+python -m src.predict models/convnext_tiny_768_aug_lwb_rot90/*_foldall_seed4[23].pt --out submissions/rot90_all.csv
+python scripts/shape_route.py --landscape submissions/rot90_all.csv --portrait submissions/ens6_lwb_pl_all.csv --out submissions/shape_rot6_all.csv
+```
+
+Predictions on another GPU differ in the last digits (bfloat16 on an L4, float16 on a T4). The
+rest of this README is the reference solution's, which this repository started from.
+
 # The reference solution
 
 This is the model behind the **Reference solution** line on the leaderboard of

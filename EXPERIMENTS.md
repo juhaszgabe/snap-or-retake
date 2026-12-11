@@ -53,12 +53,9 @@ table, marked "no", and the next step builds on the last one that did.
 | 33 | on step 32: portrait photographs predicted by step 30's six members alone, without the quarter-turn model; landscape ones still by the quarter-turn model alone | step 31: on portrait photographs the quarter-turn model made the ensemble worse (0.1120 against 0.1111) | step 32's configs, `python scripts/shape_route.py --val --landscape models/convnext_tiny_768_aug_lwb_rot90 --portrait models/ensemble_lwb_pl6 --out models/ensemble_shape_rot6` | 0.1198 | 0.1112 | 0.1153 | 0.0985 | 0.1106 | yes: better on all four folds; test-like 0.1170 against 0.1177, weighted to the test's shapes and orientations 0.1137 against 0.1145; public 0.12171 against 0.12144 (for the record: within the leaderboard's noise) |
 
 **Selected submission:** step 33, `submissions/shape_rot6_all.csv`, public RMSE 0.12171,
-checkpoint `<link>`: step 30's six all-data checkpoints (step 25's five, sizes and SHA-256 in each
-folder's `SHA256SUMS.txt`, and `convnext_tiny_768_aug_pl_lwb/convnext_tiny_768_foldall_seed42.pt`,
-106.2 MiB, SHA-256 `66b6dbf0a734d1741417ccb497e2d6947f11aedfc2f42394732f1eaaaa1244b2`) and the
-quarter-turn model's two all-data checkpoints, seeds 42 and 43
-(`convnext_tiny_768_aug_lwb_rot90/convnext_tiny_768_foldall_seed4{2,3}.pt`, SHA-256 in that folder's
-`SHA256SUMS.txt`). Each config is retrained on all 1841 photographs with the same 12 epochs
+checkpoints: the private GitHub release [`checkpoints`](https://github.com/juhaszgabe/snap-or-retake/releases/tag/checkpoints) of this repository, eight
+files (step 30's six all-data checkpoints and the quarter-turn model's two, seeds 42 and 43); their
+sizes, SHA-256 checksums and places under `models/` are in the README and `checkpoints.sha256`. Each config is retrained on all 1841 photographs with the same 12 epochs
 (`python -m src.train --fold all --config <config>`, the quarter-turn one also with `--seed 43`); the
 two seeds of the quarter-turn model are averaged. Landscape photographs get the quarter-turn
 model alone; portrait ones step 30's six members with equal weights. The all-data models
