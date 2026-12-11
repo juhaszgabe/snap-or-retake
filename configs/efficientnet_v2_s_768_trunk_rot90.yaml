@@ -1,0 +1,54 @@
+# EfficientNet-V2-S (configs/efficientnet_v2_s_768_aug.yaml) with the trunk frozen (features[:6], the stem
+# and stages 1-5, keep their ImageNet weights; only the stride-32 stage and the head learn), dropout 0.25 before
+# the head, and convnext_tiny_768_trunk_rot90.yaml's quarter turns, 8-view prediction and band weights.
+# Another family of network beside the frozen-trunk ConvNeXt, for the same reason: frozen low-level filters
+# cannot fit the training set's phones and rooms.
+#   python -m src.train --fold all --config configs/efficientnet_v2_s_768_trunk_rot90.yaml --out models/efficientnet_v2_s_768_trunk_rot90
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # as in step 5
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: efficientnet_v2_s        # torchvision's ImageNet EfficientNet-V2-S; features[:6] run at stride <= 16, features[6:] at 32
+  pretrained: true               # false: the same network from random weights
+  freeze: trunk                  # frozen: features[:6]; none | trunk (only the stride-32 stages and the head learn) | backbone (only the head)
+  dropout: 0.25                  # a quarter of the pooled features dropped at random before the head
+
+train:
+  epochs: 12
+  batch_size: 16
+  micro_batches: 2               # ~2.2 GB of activations per photograph in fp32: two pieces of 8 fit an L4 (BatchNorm then sees 8 photographs at a time)
+  lr: 5.0e-4                     # the sanity check's one-batch overfit rose at 1e-3 (0.030 -> 0.077) and fell to 0.0001 at 5e-4 and 3e-4: the higher of the two
+  backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
+  weight_decay: 0.01             # as in step 4
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # mirror and shift, as before
+  aug:                           # as in step 8: global, gentle, never blur or noise (src/data.py, jitter)
+    gamma: [0.8, 1.6]            # pixel values to a power from this range: mostly darker mid-tones, as on the test set
+    contrast: [0.9, 1.5]         # the spread around the page's mean times a factor from this range: mostly more contrast
+    light: 0.35                  # a brightness ramp across the page, up to +-35 % at its edges: a lamp or a window on one side
+    # with these, the training photographs' pixel sd, light sd, 5th percentile and mean match the test
+    # photographs' at the median and the 90th percentile (train 40 / 35 / 60 / 151, test 53 / 46 / 41 / 141,
+    # augmented train 50 / 44 / 38 / 140); a gentler setting (gamma 0.75-1.35, contrast 0.8-1.25, light 0.2) barely moved them
+    p: 0.8                       # each of the three is applied with this probability
+    scale: null                  # off; [0.85, 1.0] would shrink the page by up to 15 % (another distance from the page)
+  label_weights:                 # as in step 25: each photograph's loss times its label band's weight
+    file: models/pseudo_x5/label_shift.json   # scripts/label_shift.py --test-predictions: pi_test / pi_train per band (BBSE)
+  rot90: true                    # a random quarter turn (0, 90, 180, 270 degrees) besides the mirror (src/data.py Photos)
+  amp: true                      # bfloat16 on a GPU that supports it; false on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
+
+predict:
+  tta: 8                         # every quarter turn, each also mirrored (src/evaluate.py VIEWS)
