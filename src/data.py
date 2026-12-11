@@ -232,16 +232,27 @@ class Photos(Dataset):
     turned a half turn with probability 1/2, so that the network does not
     learn which way up a page stands: the quarter turn cannot know which way a
     page was lying. Without it, no extra random number is drawn.
+
+    With `rot90` (the config's `train.rot90`, a square canvas only) a training
+    photograph is turned by 0, 90, 180 or 270 degrees at random, after it is
+    placed on the canvas: with the mirror, every turn of the square. The label
+    stays, as the labelling straightened every page by its markers. The test
+    has twice the training set's landscape photographs and 144 portrait pages
+    lying sideways in a 1:2 frame (training: one). `predict.tta: 8` predicts
+    all eight views. Without it, no extra random number is drawn.
     """
 
     def __init__(self, paths, targets=None, size=768, augment: bool = False,
                  max_shift: int = 16, aug: dict | None = None,
-                 upright: bool = False, rot180: bool = False):
+                 upright: bool = False, rot180: bool = False, rot90: bool = False):
         self.paths = list(paths)
         self.targets = None if targets is None else np.asarray(targets, np.float32)
         self.size, self.augment, self.max_shift = canvas(size), augment, max_shift
         self.aug = aug if augment else None
         self.upright, self.rot180 = bool(upright), bool(rot180) and augment
+        self.rot90 = bool(rot90) and augment
+        if self.rot90 and self.size[0] != self.size[1]:
+            raise ValueError(f"train.rot90 needs a square canvas, not {self.size}")
 
     def __len__(self) -> int:
         return len(self.paths)
@@ -256,6 +267,8 @@ class Photos(Dataset):
                 x = x[:, ::-1]
             if self.rot180 and np.random.rand() < 0.5:
                 x = x[::-1, ::-1]
+            if self.rot90:
+                x = np.rot90(x, np.random.randint(4))
             s = self.max_shift
             if s:
                 pad = np.pad(x, s, constant_values=GREY)
@@ -408,7 +421,7 @@ def make_dataset(cfg: dict, split, ids, targets=None, augment: bool = False) -> 
     upright = bool(d.get("upright", False))
     if augment:
         return Photos(paths, targets, size=d["image_size"], augment=True, max_shift=t["max_shift"], aug=t.get("aug"),
-                      upright=upright, rot180=t.get("rot180", False))
+                      upright=upright, rot180=t.get("rot180", False), rot90=t.get("rot90", False))
     return Photos(paths, targets, size=d["image_size"], upright=upright)
 
 

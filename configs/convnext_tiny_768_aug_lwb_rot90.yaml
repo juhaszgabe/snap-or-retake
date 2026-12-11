@@ -1,0 +1,55 @@
+# Step 25's band-weighted 768 px model (convnext_tiny_768_aug_lwb.yaml) trained with every quarter turn: each
+# training photograph turned by 0, 90, 180 or 270 degrees at random after it is placed on the square canvas
+# (train.rot90, src/data.py Photos), and predicted as the mean of all eight turns and mirrors (predict.tta: 8,
+# src/evaluate.py). The test has 15.7 % landscape photographs (training 8 %) and 144 portrait pages lying
+# sideways in a 1:2 frame (training: one). Unlike step 20 nothing is turned upright by its shape: the network
+# learns that the turn does not matter, rather than which way is up.
+#   python -m src.train --fold all --config configs/convnext_tiny_768_aug_lwb_rot90.yaml --out models/convnext_tiny_768_aug_lwb_rot90
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # as in step 5
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: convnext_tiny            # as in step 5
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the stride-32 stages and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  micro_batches: 1               # the batch goes through the network in this many pieces: the same step in less memory (2 on Kaggle's T4)
+  lr: 3.0e-4                     # as in step 5
+  backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
+  weight_decay: 0.01             # as in step 5
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # mirror and shift, as before
+  aug:                           # the change of this config: global, gentle, never blur or noise (src/data.py, jitter)
+    gamma: [0.8, 1.6]            # pixel values to a power from this range: mostly darker mid-tones, as on the test set
+    contrast: [0.9, 1.5]         # the spread around the page's mean times a factor from this range: mostly more contrast
+    light: 0.35                  # a brightness ramp across the page, up to +-35 % at its edges: a lamp or a window on one side
+    # with these, the training photographs' pixel sd, light sd, 5th percentile and mean match the test
+    # photographs' at the median and the 90th percentile (train 40 / 35 / 60 / 151, test 53 / 46 / 41 / 141,
+    # augmented train 50 / 44 / 38 / 140); a gentler setting (gamma 0.75-1.35, contrast 0.8-1.25, light 0.2) barely moved them
+    p: 0.8                       # each of the three is applied with this probability
+    scale: null                  # off; [0.85, 1.0] would shrink the page by up to 15 % (another distance from the page)
+  label_weights:                 # as in step 25: each photograph's loss times its label band's weight
+    file: models/pseudo_x5/label_shift.json   # scripts/label_shift.py --test-predictions: pi_test / pi_train per band (BBSE)
+  rot90: true                    # the change of this config: a random quarter turn (0, 90, 180, 270 degrees) besides the mirror
+  amp: true                      # bfloat16 on a GPU that supports it; false on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
+
+predict:
+  tta: 8                         # every quarter turn, each also mirrored (src/evaluate.py VIEWS)
