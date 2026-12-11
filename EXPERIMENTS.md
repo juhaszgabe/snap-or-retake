@@ -47,14 +47,19 @@ table, marked "no", and the next step builds on the last one that did.
 | 27 | on step 25: the ensemble's ImageNet-22k model (step 18's) retrained with step 25's band weights; the other four models as in step 25. That model alone: folds 0.1397 / 0.1108 / 0.1543 / 0.1104, out-of-fold 0.1310 (without the weights 0.1204) | as step 26 | `configs/convnext_tiny_in22k_768_aug_lwb.yaml` + step 25's other four configs | 0.1220 | 0.1090 | 0.1207 | 0.1025 | 0.1135 | no: the model alone lost 0.018 on folds 0 and 2 (this model was already the least stable on fold 2); test-like 0.1203 against 0.1188 |
 | 28 | on step 25: its band-weighted 768 px model trained also as a pseudo-labelling student (step 24's `data.pseudo` and step 25's band weights together). That model alone: folds 0.1181 / 0.1141 / 0.1214 / 0.1036 (the columns here are the model alone) | each alone lowered the 768 px model's test-like score by about 0.003 | `configs/convnext_tiny_768_aug_pl_lwb.yaml` | 0.1181 | 0.1141 | 0.1214 | 0.1036 | 0.1140 | no: the model alone is no better than step 25's band-weighted model (0.1138, test-like 0.1193 against 0.1190), so the two do not add up |
 
-**Selected submission:** step 22, `submissions/ens5_bce_all.csv`, public RMSE 0.12787,
-checkpoint `<link>` (five files; sizes and SHA-256 in each folder's `SHA256SUMS.txt`).
-Step 22's five configs, each retrained on all 1841 photographs with the same 12
+**Selected submission:** step 25, `submissions/ens5_lwb_all.csv`, public RMSE 0.12684,
+checkpoint `<link>` (five files; sizes and SHA-256 in each folder's `SHA256SUMS.txt`;
+the new one, `convnext_tiny_768_aug_lwb/convnext_tiny_768_foldall_seed42.pt`, 106.2 MiB,
+SHA-256 `140e81658863233cceb1104dd2aebcb3ce8897696bb3cf6ecb1ba09abec740f5`).
+Step 25's five configs, each retrained on all 1841 photographs with the same 12
 epochs (`python -m src.train --fold all --config <config>`), averaged with equal
-weights and flip TTA. The all-data models have no fold of their own: the fold
-runs of the same configs validate them, as the README describes.
+weights and flip TTA: the band-weighted 768 px model (`configs/convnext_tiny_768_aug_lwb.yaml`,
+which reads `models/pseudo_x5/label_shift.json`, written by `scripts/pseudo_labels.py` and
+`scripts/label_shift.py --test-predictions`) and step 22's other four. The all-data models have
+no fold of their own: the fold runs of the same configs validate them, as the README describes.
+Predicted on a T4, in float16 (an L4 uses bfloat16, so its predictions differ in the last digits).
 
-    python -m src.predict models/convnext_tiny_768_aug/*_foldall_*.pt models/convnext_tiny_1024x768_aug/*_foldall_*.pt models/convnext_small_768/*_foldall_*.pt models/convnext_tiny_in22k_768_aug/*_foldall_*.pt models/convnext_tiny_768_aug_bce/*_foldall_*.pt --tta --out submissions/ens5_bce_all.csv
+    python -m src.predict models/convnext_tiny_768_aug_lwb/*_foldall_*.pt models/convnext_tiny_1024x768_aug/*_foldall_*.pt models/convnext_small_768/*_foldall_*.pt models/convnext_tiny_in22k_768_aug/*_foldall_*.pt models/convnext_tiny_768_aug_bce/*_foldall_*.pt --tta --out submissions/ens5_lwb_all.csv
 
 **Uploads** (public RMSE; for the record, not for choosing between steps):
 
@@ -68,3 +73,6 @@ runs of the same configs validate them, as the README describes.
 | `ens3_m1_all.csv` | step 13, its 3 configs trained on all photographs | 0.12670 |
 | `ens4_p2_all.csv` | step 19, its 4 configs trained on all photographs | 0.12662 |
 | `ens5_bce_all.csv` | step 22, its 5 configs trained on all photographs | 0.12787 |
+| `ens5_lwb_foldckpt.csv` | step 25, `_lwb`'s 4 fold checkpoints with step 22's other four all-data models | 0.127 |
+| `ens_search_best.csv` | step 25's pool, the search's best combination (flattered by the search; fold checkpoints where no all-data run) | 0.129 |
+| `ens5_lwb_all.csv` | step 25, its 5 configs trained on all photographs | 0.12684 |
