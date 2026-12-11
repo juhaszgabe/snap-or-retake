@@ -1,0 +1,55 @@
+# Plan 6, step 3: step 25's band-weighted 768 px model (configs/convnext_tiny_768_aug_lwb.yaml) with the page
+# shrunk in training by a factor drawn from [0.65, 1] (train.aug.scale, src/data.py jitter: more grey around
+# it on the canvas). The test set has 258 photographs of 1:2 (15.8 %, training 5 %, from two photographers)
+# and 291 of 9:16 (17.9 %, training 6 %). On the square canvas a 1:2 page is 384 px wide and a 9:16 one 432,
+# against 576 for 3:4: the network sees their text smaller than it ever does in training. The ensemble's
+# error is largest on 1:2 photographs (0.1405 against 0.1104 on 3:4). The label stays, as it is measured on
+# the full-resolution photograph, as for a test photograph of another shape.
+#   python -m src.train --fold 0 --config configs/convnext_tiny_768_aug_lwb_scale.yaml --out models/convnext_tiny_768_aug_lwb_scale
+
+seed: 42
+
+data:
+  raw: data/raw                  # train.csv, train/, test/, sample_submission.csv
+  work: data/work/reference      # resized copies, written by prepare.py (the same as the reference's)
+  cache_size: 1024               # long side of the resized copies
+  image_size: 768                # as in step 5
+
+split:
+  column: group_strict           # never split at random: see the README
+  n_folds: 4                     # the 6 strict units of the training set in 4 folds
+
+model:
+  name: convnext_tiny            # as in step 5
+  pretrained: true               # false: the same network from random weights
+  freeze: none                   # none | trunk (only the stride-32 stages and the head learn) | backbone (only the head)
+  dropout: 0.0
+
+train:
+  epochs: 12
+  batch_size: 16
+  micro_batches: 1               # the batch goes through the network in this many pieces: the same step in less memory (2 on Kaggle's T4)
+  lr: 3.0e-4                     # as in step 5
+  backbone_lr: 1.0               # the backbone learns at lr x backbone_lr
+  weight_decay: 0.01             # as in step 5
+  warmup: 0.1                    # fraction of the steps with a linearly rising learning rate
+  max_shift: 16                  # mirror and shift, as before
+  aug:                           # the change of this config: global, gentle, never blur or noise (src/data.py, jitter)
+    gamma: [0.8, 1.6]            # pixel values to a power from this range: mostly darker mid-tones, as on the test set
+    contrast: [0.9, 1.5]         # the spread around the page's mean times a factor from this range: mostly more contrast
+    light: 0.35                  # a brightness ramp across the page, up to +-35 % at its edges: a lamp or a window on one side
+    # with these, the training photographs' pixel sd, light sd, 5th percentile and mean match the test
+    # photographs' at the median and the 90th percentile (train 40 / 35 / 60 / 151, test 53 / 46 / 41 / 141,
+    # augmented train 50 / 44 / 38 / 140); a gentler setting (gamma 0.75-1.35, contrast 0.8-1.25, light 0.2) barely moved them
+    p: 0.8                       # each of the three is applied with this probability
+    scale: [0.65, 1.0]           # the change of this config: the page shrunk as a 1:2 (0.67) or 9:16 (0.75) photograph's is on the canvas
+  label_weights:                 # as in step 25: each photograph's loss times its label band's weight
+    file: models/pseudo_x5/label_shift.json   # scripts/label_shift.py --test-predictions: pi_test / pi_train per band (BBSE)
+  amp: true                      # bfloat16 on a GPU that supports it; false on Kaggle's T4
+  num_workers: 4
+
+wandb:
+  project: snap-or-retake        # where train.py logs; WANDB_MODE in .env turns it offline or off
+
+predict:
+  tta: true                      # flip TTA, as in step 5
