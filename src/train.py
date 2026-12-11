@@ -40,7 +40,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from src import tracking
-from src.config import autocast, device, load_config, seed_everything
+from src.config import autocast, bf16_native, device, load_config, seed_everything
 from src.data import (TARGET, Weighted, assign_folds, make_dataset, page_subset, pseudo_table, run_tag,
                       train_table, worker_init)
 from src.evaluate import predict, rmse, tta_of
@@ -182,7 +182,7 @@ def main() -> None:
     # --t4: float16 autocast where the GPU has no bfloat16, with a gradient scaler
     # (float16 underflows small gradients without one). Disabled, the scaler
     # passes everything through unchanged: the same steps as without it.
-    fp16 = bool(t.get("fp16")) and dev.type == "cuda" and not torch.cuda.is_bf16_supported() and t["amp"]
+    fp16 = bool(t.get("fp16")) and dev.type == "cuda" and not bf16_native() and t["amp"]
     scaler = torch.amp.GradScaler("cuda", enabled=fp16)
     if fp16:
         print("float16 with loss scaling (no bfloat16 on this GPU)")
