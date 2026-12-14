@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snap or retake</title>
+<style>
+  :root { --ink: #1d1d1f; --muted: #6e6e73; --line: #d2d2d7; --good: #1a7f37; --bad: #b42318; }
+  body { font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink);
+         max-width: 34rem; margin: 0 auto; padding: 1rem; }
+  h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+  p.note { color: var(--muted); font-size: .85rem; margin: .25rem 0 1rem; }
+  label.button { display: block; text-align: center; padding: 1rem; border-radius: .75rem;
+                 background: var(--ink); color: #fff; font-weight: 600; cursor: pointer; }
+  label.button.disabled { opacity: .4; pointer-events: none; }
+  input[type=file] { display: none; }
+  #status { margin: .75rem 0; color: var(--muted); min-height: 1.4em; }
+  #result { display: none; border: 1px solid var(--line); border-radius: .75rem; padding: 1rem; margin-top: .5rem; }
+  #verdict { font-size: 2rem; font-weight: 700; }
+  #verdict.snap { color: var(--good); } #verdict.retake { color: var(--bad); }
+  #score { font-size: 1.1rem; }
+  .row { display: flex; gap: 1rem; align-items: center; margin-top: .75rem; }
+  canvas { width: 9rem; height: 9rem; border: 1px solid var(--line); border-radius: .5rem; image-rendering: auto; }
+  table { font-size: .85rem; color: var(--muted); border-collapse: collapse; }
+  td { padding: .1rem .5rem .1rem 0; }
+  .threshold { margin-top: 1rem; font-size: .9rem; }
+  input[type=range] { width: 100%; }
+</style>
+</head>
+<body>
+<h1>Snap or retake</h1>
+<p class="note">The network runs on this phone; the photograph never leaves it. The model is served from the
+laptop on the local network only.</p>
+
+<label class="button disabled" id="take">Take a photo of a page<input id="file" type="file" accept="image/*" capture="environment"></label>
+<div id="status">Loading…</div>
+
+<div id="result">
+  <div id="verdict"></div>
+  <div id="score"></div>
+  <div class="row">
+    <canvas id="seen" width="256" height="256" title="what the network sees"></canvas>
+    <table>
+      <tr><td>photo</td><td id="t-photo"></td></tr>
+      <tr><td>preparing</td><td id="t-prep"></td></tr>
+      <tr><td>network</td><td id="t-net"></td></tr>
+      <tr><td>backend</td><td id="t-ep"></td></tr>
+    </table>
+  </div>
+  <div class="threshold">
+    Retake below <b id="thr-val"></b> usability
+    <input id="thr" type="range" min="0.3" max="0.95" step="0.05" value="0.70">
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+<script src="preprocess.js"></script>
+<script>
+"use strict";
+// ONNX Runtime's WebAssembly backend; one thread, because a plain http page is not cross-origin isolated.
+ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
+ort.env.wasm.numThreads = 1;
+
+const $ = (id) => document.getElementById(id);
+const MAX_PIXELS = 16e6;            // larger photographs are first shrunk by the browser, to stay within memory
+let session = null, meta = null, last = null;
+
+function status(text) { $("status").textContent = text; }
+
+function show(u) {
+  const t = parseFloat($("thr").value);
+  $("thr-val").textContent = t.toFixed(2);
+  const snap = u >= t;
+  $("verdict").textContent = snap ? "Snap ✓" : "Retake ✗";
+  $("verdict").className = snap ? "snap" : "retake";
+  $("score").textContent = `usability ${u.toFixed(3)} (expected character error ${(100 * (1 - u)).toFixed(0)} %)`;
+}
+
+async function load() {
+  try {
+    meta = await (await fetch("model.json")).json();
+    status(`Loading the model (${meta.checkpoint}, ${meta.size} px)… the first time this downloads about 100 MB.`);
+    session = await ort.InferenceSession.create("model.onnx", { executionProviders: ["wasm"] });
+    status("Ready.");
+    $("take").classList.remove("disabled");
+  } catch (e) {
+    status("Could not load the model: " + e.message);
+  }
+}
+
+async function run(file) {
+  const t0 = performance.now();
+  // the browser applies the photograph's EXIF orientation here, so the page is the way the camera held it
+  const bmp = await createImageBitmap(file);
+  let w = bmp.width, h = bmp.height;
+  const f = Math.min(1, Math.sqrt(MAX_PIXELS / (w * h)));
+  const cw = Math.round(w * f), ch = Math.round(h * f);
+  const cv = document.createElement("canvas");
+  cv.width = cw; cv.height = ch;
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(bmp, 0, 0, cw, ch);
+  const rgba = ctx.getImageData(0, 0, cw, ch).data;
+  const grey = Preprocess.toGrey(rgba, cw * ch);
+  const lb = Preprocess.letterbox(grey, cw, ch, meta.size);
+  const t1 = performance.now();
+
+  const x = new ort.Tensor("float32", lb.input, [1, 1, meta.size, meta.size]);
+  const out = await session.run({ image: x });
+  const u = out.usability.data[0];
+  const t2 = performance.now();
+
+  // what the network saw, small
+  const S = meta.size, img = new ImageData(S, S);
+  for (let i = 0; i < S * S; i++) {
+    const v = Math.round(lb.input[i] * 255);
+    img.data[4 * i] = img.data[4 * i + 1] = img.data[4 * i + 2] = v; img.data[4 * i + 3] = 255;
+  }
+  const big = document.createElement("canvas"); big.width = S; big.height = S;
+  big.getContext("2d").putImageData(img, 0, 0);
+  $("seen").getContext("2d").drawImage(big, 0, 0, 256, 256);
+
+  $("t-photo").textContent = `${w} × ${h}${f < 1 ? ` (read at ${cw} × ${ch})` : ""}`;
+  $("t-prep").textContent = `${(t1 - t0).toFixed(0)} ms`;
+  $("t-net").textContent = `${(t2 - t1).toFixed(0)} ms, ${meta.views} view(s)`;
+  $("t-ep").textContent = "WebAssembly, 1 thread";
+  last = u;
+  show(u);
+  $("result").style.display = "block";
+}
+
+$("file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file || !session) return;
+  $("take").classList.add("disabled");
+  status("Reading the page…");
+  try { await run(file); status("Ready."); }
+  catch (err) { status("Failed: " + err.message); }
+  finally { $("take").classList.remove("disabled"); e.target.value = ""; }
+});
+$("thr").addEventListener("input", () => { if (last !== null) show(last); });
+load();
+</script>
+</body>
+</html>
